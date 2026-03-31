@@ -53,6 +53,7 @@ class MMK2Controller:
         self.click_target_base_position = None
         self.display_height = 360
 
+    # ===== 基础控制能力 =====
     def reset_node(self):
         # if self.ros2_node is not None:
         #     self.ros2_node.destroy_node()
@@ -240,195 +241,7 @@ class MMK2Controller:
     def set_head_pose(self, yaw=0, pitch=-1.08):
         self.mmk2.set_robot_head_pose(yaw=yaw, pitch=pitch)
 
-    def _run_task_flow(self, flow_name: str, flow_fn, require_click_target: bool = False):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return False
-        if require_click_target and self.click_target_base_position is None:
-            print("未设置点击位置，请先点击图像选择抓取位置")
-            return False
-
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-        try:
-            print(f"启动{flow_name}...")
-            flow_fn()
-            return True
-        except Exception as e:
-            print(f"{flow_name}异常: {str(e)}")
-            return False
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
-
-    def trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        def _flow():
-            self.grasp_single_target(
-                target_pose=self.click_target_base_position,
-                arm_type=arm_type,
-                angle_deg_dict=angle_deg_dict,
-                gripper_val=gripper_val,
-            )
-
-        return self._run_task_flow("点击位置抓取流程", _flow, require_click_target=True)
-
-    def trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        def _flow():
-            self.place_single_target(
-                target_pose=self.click_target_base_position,
-                arm_type=arm_type,
-                angle_deg_dict=angle_deg_dict,
-                gripper_val=gripper_val,
-            )
-
-        return self._run_task_flow("点击位置放置流程", _flow, require_click_target=True)
-
-    def trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        def _flow():
-            target_pose = self.click_target_base_position
-            print("target_pose:", target_pose)
-            point3d = np.array([target_pose["X"], target_pose["Y"], target_pose["Z"], 1.0])
-            print("point3d:", point3d)
-            tmat_mmk2 = self.tmat_base2world()
-            print("tmat_mmk2:", tmat_mmk2)
-            posi_world = (tmat_mmk2 @ point3d)[:3]
-            print("posi_world", posi_world)
-            base_obj = {
-                "X": round(posi_world[0], 4),
-                "Y": round(posi_world[1], 4),
-                "Z": round(posi_world[2], 4),
-            }
-            self._nav2obj(base_obj)
-
-        return self._run_task_flow("点击位置移动流程", _flow, require_click_target=True)
-
-    def trigger_open_door_flow(self):
-        def _flow():
-            self.mmk2.reset_start("all_arm")
-            self.open_door(self.click_target_base_position)
-
-        return self._run_task_flow("开门流程", _flow, require_click_target=True)
-
-    def trigger_aruco_grasp_flow(self):
-        return self._run_task_flow("Aruco抓取流程", self.aruco_grasp_workflow)
-
-    def trigger_yolo_grasp_flow(self):
-        object_type = "banana"
-        def _flow():
-            # 执行抓取
-            img_head, img_depth, _, _ = next(self.mmk2.camera)
-            target_dict = None
-            detected_start_time = time.time()
-            while target_dict is None:
-                print("正在检测中...")
-                frame, detected_objects = yolo_detect_frame(
-                    img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs
-                )
-                for itm in detected_objects:
-                    if itm["id"] == object_type:
-                        target_dict = itm
-                        detected_objects = [target_dict]
-
-                if time.time() - detected_start_time > 30:
-                    raise TimeoutError("超时,未检测到任何目标")
-
-            print(f"检测到 {len(detected_objects)} 个 {object_type}")
-            current_objs = []
-            for obj in detected_objects:
-                print(f"目标信息: {obj}")
-                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
-                print(f"目标姿态: {obj_base_pose}")
-                base_obj = {
-                    "class": obj["class"],
-                    "X": round(obj_base_pose[0], 4),
-                    "Y": round(obj_base_pose[1], 4),
-                    "Z": round(obj_base_pose[2], 4),
-                }
-                current_objs.append(base_obj)
-
-            # 确定使用哪只手臂
-            arm_type = "left_arm" if current_objs[0]["Y"] > 0 else "right_arm"
-            print(f" {arm_type} 开始抓取")
-
-            self.mmk2.reset_start("all_arm")
-            self.grasp_single_target(current_objs[0], arm_type)
-
-        return self._run_task_flow("YOLO抓取流程", _flow)
-
-    # Backward compatibility for existing callers.
-    def _trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        return self.trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
-
-    def _trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        return self.trigger_place_flow(arm_type, gripper_val, angle_deg_dict)
-
-    def _trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        return self.trigger_move_flow(arm_type, gripper_val, angle_deg_dict)
-
-    def _trigger_open_door_flow(self):
-        return self.trigger_open_door_flow()
-
-    def _trigger_aruco_grasp_flow(self):
-        return self.trigger_aruco_grasp_flow()
-
-    def _trigger_yolo_grasp_flow(self):
-        return self.trigger_yolo_grasp_flow()
-
-    def update_aruco_target_pose(self):
-        img_head, img_depth, _, _ = next(self.mmk2.camera)
-        frame, detected_objects = detect_frame(img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs)
-
-        current_objs = []
-        if len(detected_objects) > 0:
-            print(f"检测到 {len(detected_objects)} 个目标")
-            for obj in detected_objects:
-                print(f"目标信息: {obj}")
-                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
-                print(f"目标姿态: {obj_base_pose}")
-                base_obj = {
-                    "class": obj["class"],
-                    "X": round(obj_base_pose[0], 4),
-                    "Y": round(obj_base_pose[1], 4),
-                    "Z": round(obj_base_pose[2], 4),
-                }
-                current_objs.append(base_obj)
-            return current_objs[0]
-        else:
-            print("******** 未检测到目标")
-            return None
-
-    def aruco_grasp_workflow(self):
-        self.mmk2.reset_start("all_arm")
-        # 增加一个循环等待3s，没有检测到目标就退出循环
-        target_valid = False
-        for _ in range(30):
-            current_target = self.update_aruco_target_pose()
-            if current_target is not None:
-                target_valid = True
-                break
-            sleep(0.1)
-
-        if target_valid:
-            print("valid target")
-            # spine_pos = self.mmk2.spine_position
-            # print(f"当前脊柱姿态: {spine_pos}")
-            # spine_height = 1.4143 - spine_pos
-            # difference = spine_height - current_target['Z']
-            # adjust_height = 0
-            # if difference > 0.7 or difference < 0.4:
-            #     adjust_height = (spine_height - current_target['Z']) - 0.6
-            #     self.mmk2.set_robot_spine(adjust_height)
-
-            # current_target["Z"] = current_target["Z"] - adjust_height
-            arm_type = "left_arm" if current_target["Y"] > 0 else "right_arm"
-            print(f" {arm_type}  开始抓取目标")
-            if self.grasp_single_target(current_target, arm_type):
-                print("任务流程完成")
-            else:
-                print("任务流程完成")
-        else:
-            print("没有检测到目标，任务流程结束")
-
+    # ===== 抓取与操作原子动作 =====
     def move_to_ready_position(self, arm_type: str, target_pose, ready_distance, angle_deg_dict, use_click_target=False):
         """
         移动机械臂到准备抓取的位置，其位于 target_pose 的关于 angle_deg_dict 修正的 ready_distance 距离处
@@ -622,3 +435,183 @@ class MMK2Controller:
     def throw_trash(self):
         self.mmk2.throw_trash_arm()
 
+    # ===== 综合任务流程（触发器与工作流） =====
+    def _run_task_flow(self, flow_name: str, flow_fn, require_click_target: bool = False):
+        if self.task_in_progress:
+            print("已有流程正在执行，请等待完成")
+            return False
+        if require_click_target and self.click_target_base_position is None:
+            print("未设置点击位置，请先点击图像选择抓取位置")
+            return False
+
+        self.robot_status = "TASKING"
+        self.task_in_progress = True
+        try:
+            print(f"启动{flow_name}...")
+            flow_fn()
+            return True
+        except Exception as e:
+            print(f"{flow_name}异常: {str(e)}")
+            return False
+        finally:
+            self.task_in_progress = False
+            self.robot_status = "IDLE"
+
+    def trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
+            self.grasp_single_target(
+                target_pose=self.click_target_base_position,
+                arm_type=arm_type,
+                angle_deg_dict=angle_deg_dict,
+                gripper_val=gripper_val,
+            )
+
+        return self._run_task_flow("点击位置抓取流程", _flow, require_click_target=True)
+
+    def trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
+            self.place_single_target(
+                target_pose=self.click_target_base_position,
+                arm_type=arm_type,
+                angle_deg_dict=angle_deg_dict,
+                gripper_val=gripper_val,
+            )
+
+        return self._run_task_flow("点击位置放置流程", _flow, require_click_target=True)
+
+    def trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
+            target_pose = self.click_target_base_position
+            print("target_pose:", target_pose)
+            point3d = np.array([target_pose["X"], target_pose["Y"], target_pose["Z"], 1.0])
+            print("point3d:", point3d)
+            tmat_mmk2 = self.tmat_base2world()
+            print("tmat_mmk2:", tmat_mmk2)
+            posi_world = (tmat_mmk2 @ point3d)[:3]
+            print("posi_world", posi_world)
+            base_obj = {
+                "X": round(posi_world[0], 4),
+                "Y": round(posi_world[1], 4),
+                "Z": round(posi_world[2], 4),
+            }
+            self._nav2obj(base_obj)
+
+        return self._run_task_flow("点击位置移动流程", _flow, require_click_target=True)
+
+    def trigger_open_door_flow(self):
+        def _flow():
+            self.mmk2.reset_start("all_arm")
+            self.open_door(self.click_target_base_position)
+
+        return self._run_task_flow("开门流程", _flow, require_click_target=True)
+
+    def trigger_aruco_grasp_flow(self):
+        return self._run_task_flow("Aruco抓取流程", self.aruco_grasp_workflow)
+
+    def trigger_yolo_grasp_flow(self):
+        object_type = "banana"
+
+        def _flow():
+            # 执行抓取
+            img_head, img_depth, _, _ = next(self.mmk2.camera)
+            target_dict = None
+            detected_start_time = time.time()
+            while target_dict is None:
+                print("正在检测中...")
+                frame, detected_objects = yolo_detect_frame(
+                    img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs
+                )
+                for itm in detected_objects:
+                    if itm["id"] == object_type:
+                        target_dict = itm
+                        detected_objects = [target_dict]
+
+                if time.time() - detected_start_time > 30:
+                    raise TimeoutError("超时,未检测到任何目标")
+
+            print(f"检测到 {len(detected_objects)} 个 {object_type}")
+            current_objs = []
+            for obj in detected_objects:
+                print(f"目标信息: {obj}")
+                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
+                print(f"目标姿态: {obj_base_pose}")
+                base_obj = {
+                    "class": obj["class"],
+                    "X": round(obj_base_pose[0], 4),
+                    "Y": round(obj_base_pose[1], 4),
+                    "Z": round(obj_base_pose[2], 4),
+                }
+                current_objs.append(base_obj)
+
+            # 确定使用哪只手臂
+            arm_type = "left_arm" if current_objs[0]["Y"] > 0 else "right_arm"
+            print(f" {arm_type} 开始抓取")
+
+            self.mmk2.reset_start("all_arm")
+            self.grasp_single_target(current_objs[0], arm_type)
+
+        return self._run_task_flow("YOLO抓取流程", _flow)
+
+    def update_aruco_target_pose(self):
+        img_head, img_depth, _, _ = next(self.mmk2.camera)
+        frame, detected_objects = detect_frame(img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs)
+
+        current_objs = []
+        if len(detected_objects) > 0:
+            print(f"检测到 {len(detected_objects)} 个目标")
+            for obj in detected_objects:
+                print(f"目标信息: {obj}")
+                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
+                print(f"目标姿态: {obj_base_pose}")
+                base_obj = {
+                    "class": obj["class"],
+                    "X": round(obj_base_pose[0], 4),
+                    "Y": round(obj_base_pose[1], 4),
+                    "Z": round(obj_base_pose[2], 4),
+                }
+                current_objs.append(base_obj)
+            return current_objs[0]
+        else:
+            print("******** 未检测到目标")
+            return None
+
+    def aruco_grasp_workflow(self):
+        self.mmk2.reset_start("all_arm")
+        # 增加一个循环等待3s，没有检测到目标就退出循环
+        target_valid = False
+        for _ in range(30):
+            current_target = self.update_aruco_target_pose()
+            if current_target is not None:
+                target_valid = True
+                break
+            sleep(0.1)
+
+        if target_valid:
+            print("valid target")
+            arm_type = "left_arm" if current_target["Y"] > 0 else "right_arm"
+            print(f" {arm_type}  开始抓取目标")
+            if self.grasp_single_target(current_target, arm_type):
+                print("任务流程完成")
+            else:
+                print("任务流程完成")
+        else:
+            print("没有检测到目标，任务流程结束")
+
+    # Backward compatibility for existing callers.
+    def _trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_place_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_move_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_open_door_flow(self):
+        return self.trigger_open_door_flow()
+
+    def _trigger_aruco_grasp_flow(self):
+        return self.trigger_aruco_grasp_flow()
+
+    def _trigger_yolo_grasp_flow(self):
+        return self.trigger_yolo_grasp_flow()
