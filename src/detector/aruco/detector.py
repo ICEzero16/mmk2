@@ -4,7 +4,7 @@ import numpy as np
 from .config import DEFAULT_ARUCO_CONFIG
 
 
-class ArucoDepthDetector:
+class ArucoDetector:
     """Aruco 检测器，统一输出 detect(frame) 接口（纯2D）。"""
 
     def __init__(self, aruco_dict=None):
@@ -50,4 +50,3 @@ class ArucoDepthDetector:
                 }
             )
         return vis_frame, detections
-

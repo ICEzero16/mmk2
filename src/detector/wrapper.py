@@ -1,13 +1,13 @@
-from .aruco import ArucoDepthDetector, ArucoPostProcessor
-from .yolo import YoloDepthDetector, YoloPostProcessor
+from .aruco import ArucoDetector, ArucoPostProcessor
+from .yolo import YoloDetector, YoloPostProcessor
 
 
 class DetectorWrapper:
     """统一检测器接口包装器：detect(frame)。"""
 
     _REGISTRY = {
-        "aruco": ArucoDepthDetector,
-        "yolo": YoloDepthDetector,
+        "aruco": ArucoDetector,
+        "yolo": YoloDetector,
     }
     _POST_REGISTRY = {
         "aruco": ArucoPostProcessor,

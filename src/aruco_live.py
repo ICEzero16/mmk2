@@ -1,12 +1,13 @@
 import cv2
 import time
 from mmk2_controller import MMK2Controller
-from aruco_detect import detect_frame
+from detector import create_detector
 
 
 def main():
 
     controller = MMK2Controller()
+    detector = create_detector("aruco", post_kwargs={"marker_size": 0.04})
 
     print("开始实时ArUco检测，按 q 退出")
 
@@ -19,11 +20,10 @@ def main():
         # =========================
         # 2. ArUco检测
         # =========================
-        frame, detected_objects = detect_frame(
+        frame, detected_objects = detector.detect_and_postprocess(
             img_head,
-            img_depth,
-            controller.camera_intrinsic,
-            controller.camera_distCoeffs
+            camera_intrinsic=controller.camera_intrinsic,
+            camera_dist_coeffs=controller.camera_distCoeffs,
         )
 
         # =========================
@@ -33,16 +33,11 @@ def main():
             print(f"检测到 {len(detected_objects)} 个目标")
 
             for obj in detected_objects:
-                print("相机坐标系:", obj)
-
-                # 转换到 base 坐标系
-                obj_base = controller.convert_camera_to_base(obj)
-
                 print(
-                    f"ID:{obj['class']} "
-                    f"Base X:{obj_base[0]:.3f} "
-                    f"Y:{obj_base[1]:.3f} "
-                    f"Z:{obj_base[2]:.3f}"
+                    f"ID:{obj['id']} "
+                    f"Class:{obj['class']} "
+                    f"bbox:{obj['bbox']} "
+                    f"pose6d:{obj.get('pose_6d') is not None}"
                 )
             print("-" * 50)
 
