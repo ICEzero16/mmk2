@@ -15,12 +15,12 @@ def main():
         # =========================
         # 1. 获取 RealSense 图像
         # =========================
-        img_head, img_depth, _, _ = next(controller.mmk2.camera)
+        img_head, _, _, _ = next(controller.mmk2.camera)
 
         # =========================
         # 2. ArUco检测
         # =========================
-        frame, detected_objects = detector.detect_and_postprocess(
+        frame, detected_objects = detector.run(
             img_head,
             camera_intrinsic=controller.camera_intrinsic,
             camera_dist_coeffs=controller.camera_distCoeffs,

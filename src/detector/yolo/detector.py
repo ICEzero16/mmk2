@@ -1,5 +1,3 @@
-import cv2
-
 from .config import DEFAULT_YOLO_CONFIG
 
 
@@ -15,14 +13,12 @@ class YoloDetector:
 
     def detect(self, frame):
         result = self.model(frame)[0]
-        vis_frame = result.plot()
         names = result.names
         data = result.boxes.data.cpu().numpy()
 
         detections = []
         if data is None or len(data) == 0:
-            cv2.putText(vis_frame, "No Ids", (0, 64), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2, cv2.LINE_AA)
-            return vis_frame, detections
+            return detections
 
         for i in range(len(data)):
             object_type_int = int(data[i][-1])
@@ -42,4 +38,4 @@ class YoloDetector:
                 }
             )
 
-        return vis_frame, detections
+        return detections

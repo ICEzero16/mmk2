@@ -1,5 +1,5 @@
-from .aruco import DEFAULT_ARUCO_CONFIG, ArucoDetector, ArucoPostProcessor
-from .yolo import DEFAULT_YOLO_CONFIG, YoloDetector, YoloPostProcessor
+from .aruco import DEFAULT_ARUCO_CONFIG, ArucoDetector, ArucoPostProcessor, ArucoVisualizer
+from .yolo import DEFAULT_YOLO_CONFIG, YoloDetector, YoloPostProcessor, YoloVisualizer
 from .wrapper import DetectorWrapper, create_detector
 
 __all__ = [
@@ -9,6 +9,8 @@ __all__ = [
     "YoloDetector",
     "ArucoPostProcessor",
     "YoloPostProcessor",
+    "ArucoVisualizer",
+    "YoloVisualizer",
     "DetectorWrapper",
     "create_detector",
 ]

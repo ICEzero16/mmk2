@@ -14,18 +14,12 @@ class ArucoDetector:
         self._detector = cv2.aruco.ArucoDetector(aruco_dict_pre, cv2.aruco.DetectorParameters())
 
     def detect(self, frame):
-        vis_frame = frame.copy()
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners, ids, _ = self._detector.detectMarkers(gray)
 
         detections = []
         if ids is None or len(ids) == 0:
-            cv2.putText(vis_frame, "No Ids", (0, 64), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2, cv2.LINE_AA)
-            return vis_frame, detections
-
-        corners_int = np.array(corners).astype(np.int32)
-        cv2.drawContours(vis_frame, corners_int, -1, (0, 255, 0), 3)
-        cv2.aruco.drawDetectedMarkers(vis_frame, corners, ids)
+            return detections
 
         for i in range(len(ids)):
             marker_id = int(ids[i][0])
@@ -49,4 +43,4 @@ class ArucoDetector:
                     "_corners": corners[i][0].astype(float).tolist(),
                 }
             )
-        return vis_frame, detections
+        return detections

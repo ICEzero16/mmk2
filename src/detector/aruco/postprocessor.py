@@ -32,6 +32,7 @@ class ArucoPostProcessor:
                 processed.append(item)
                 continue
 
+            item["corners"] = corners
             corners_np = np.array(corners, dtype=np.float32)
             ok, rvec, tvec = cv2.solvePnP(
                 marker_points, corners_np, camera_intrinsic, camera_dist_coeffs, False, cv2.SOLVEPNP_IPPE_SQUARE
@@ -53,4 +54,3 @@ class ArucoPostProcessor:
             item.pop("_corners", None)
             processed.append(item)
         return processed
-
