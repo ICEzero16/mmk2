@@ -51,7 +51,6 @@ class MMK2Controller:
 
         # 添加点击位置存储
         self.click_target_base_position = None
-        self.click_target_base_position_with_fixed_mat = None
         self.display_height = 360
 
     def reset_node(self):
@@ -233,15 +232,6 @@ class MMK2Controller:
         print(posi_base[:3])
         return posi_base[:3]
 
-    def convert_camera_to_base_with_fixed_mat(self, target_cam):
-        # target_cam 是相机坐标系的值
-        fixed_mat = np.array(
-            [[0.003, -0.962, 0.273, 0.406], [-1, -0.003, 0.001, 0.037], [0, -0.273, -0.962, 1.454], [0, 0, 0, 1.0]]
-        )
-        point3d = np.array([target_cam["X"], target_cam["Y"], target_cam["Z"], 1.0])
-        posi_base = fixed_mat @ point3d
-        posi_base[2] -= self.mmk2.spine_position
-        return posi_base[:3]
 
     def set_spine_pose(self, delta_spine_pos):
         spine_pos = self.mmk2.spine_position + delta_spine_pos
@@ -587,39 +577,6 @@ class MMK2Controller:
 
         self.mmk2.back_arm(arm_type=arm_type)
 
-    def grasp_single_target_with_fixed_mat(
-        self, target_pose, arm_type: str, angle_deg_dict, gripper_val=0.5, ready_distance=0.10, forward_distance=0.13
-    ):
-        """
-        自动化抓取单个物体，到达 ready_position 后进行抓取，然后返回 ready_position
-        """
-        assert arm_type in ["left_arm", "right_arm"], "Invalid arm type"
-        assert all(angle in angle_deg_dict for angle in ["x", "y", "z"]), "Missing angle in angle_deg_dict"
-
-        # 为了精度的微调
-        if arm_type == "left_arm":
-            target_pose["Y"] += 0.02
-        #     target_pose["Z"] += 0.02
-        elif arm_type == "right_arm":
-            target_pose["X"] += 0.01
-            target_pose["Y"] += 0.03
-            target_pose["Z"] -= 0.02
-
-        self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
-        )
-
-        self.move_to_grasp_position(
-            arm_type=arm_type,
-            # gripper_val=gripper_val,
-            forward_distance=forward_distance,
-        )
-
-        self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
-
-        self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
-        )
 
     def open_door(self, target_pose):
         self.mmk2.set_robot_spine(1.407 - target_pose["Z"] - 0.45)
