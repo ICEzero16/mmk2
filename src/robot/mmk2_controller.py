@@ -696,38 +696,5 @@ class MMK2Controller:
         return POT_X, POT_Y, POT_Z
 
 
-
-def cli_demo():
-    controller = MMK2Controller()
-    print("MMK2 ROBOT 命令行控制模式")
-    print("可用命令:")
-    print("  g - 启动二维码抓取流程")
-    print("  o - 双臂复位")
-    print("  [ - 左臂复位")
-    print("  ] - 右臂复位")
-    print("  q - 退出程序")
-
-    try:
-        while True:
-            cmd = input("请输入命令: ").strip().lower()
-            if cmd == "q":
-                break
-            elif cmd == "g":
-                controller._trigger_yolo_grasp_flow()
-            elif cmd == "o":
-                controller.mmk2.reset_start("all_arm")
-                print("双臂已复位")
-            elif cmd == "[":
-                controller.mmk2.reset_start("left_arm")
-                print("左臂已复位")
-            elif cmd == "]":
-                controller.mmk2.reset_start("right_arm")
-                print("右臂已复位")
-            else:
-                print("无效命令，请重新输入")
-    except KeyboardInterrupt:
-        print("\n程序终止")
-
-
 if __name__ == "__main__":
     cli_demo()
