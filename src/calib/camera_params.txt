@@ -1,0 +1,18 @@
+# Camera Calibration Results (2025-06-24 16:03:28)
+
+[Intrinsic Matrix]
+fx, fy, cx, cy
+911.20624999 0.00000000 658.39293279
+0.00000000 912.71540073 380.64129653
+0.00000000 0.00000000 1.00000000
+
+[Distortion Coefficients]
+k1, k2, p1, p2, k3
+0.13208398
+-0.44562962
+0.00057391
+0.00354214
+0.43290846
+
+[Mean Reprojection Error]
+0.038843 pixels
