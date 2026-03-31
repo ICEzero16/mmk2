@@ -3,7 +3,7 @@ import bz2
 import cv2
 import pickle
 import numpy as np
-from cam_calib import load_camera_params
+from calib import load_camera_params
 from mmk2_controller import MMK2Controller
 
 
@@ -19,7 +19,7 @@ class SemanticMap:
         self.map_center_y = 0
 
         if camera_intrinsic is None:
-            self.camera_intrinsic, _ = load_camera_params("./calib/camera_params.txt")
+            self.camera_intrinsic, _ = load_camera_params()
         else:
             self.camera_intrinsic = camera_intrinsic
 
