@@ -1,14 +1,9 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
-import time
-from time import sleep
-import sys
 import math
 
 from .mmk2_robot import MMK2RealRobot
 from .ROS2Interface import ROS2Node
-from aruco_detect import detect_frame
-from yolo_detect import yolo_detect_frame
 
 
 def load_camera_params(file_path):
@@ -505,98 +500,6 @@ class MMK2Controller:
 
         return self._run_task_flow("开门流程", _flow, require_click_target=True)
 
-    def trigger_aruco_grasp_flow(self):
-        return self._run_task_flow("Aruco抓取流程", self.aruco_grasp_workflow)
-
-    def trigger_yolo_grasp_flow(self):
-        object_type = "banana"
-
-        def _flow():
-            # 执行抓取
-            img_head, img_depth, _, _ = next(self.mmk2.camera)
-            target_dict = None
-            detected_start_time = time.time()
-            while target_dict is None:
-                print("正在检测中...")
-                frame, detected_objects = yolo_detect_frame(
-                    img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs
-                )
-                for itm in detected_objects:
-                    if itm["id"] == object_type:
-                        target_dict = itm
-                        detected_objects = [target_dict]
-
-                if time.time() - detected_start_time > 30:
-                    raise TimeoutError("超时,未检测到任何目标")
-
-            print(f"检测到 {len(detected_objects)} 个 {object_type}")
-            current_objs = []
-            for obj in detected_objects:
-                print(f"目标信息: {obj}")
-                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
-                print(f"目标姿态: {obj_base_pose}")
-                base_obj = {
-                    "class": obj["class"],
-                    "X": round(obj_base_pose[0], 4),
-                    "Y": round(obj_base_pose[1], 4),
-                    "Z": round(obj_base_pose[2], 4),
-                }
-                current_objs.append(base_obj)
-
-            # 确定使用哪只手臂
-            arm_type = "left_arm" if current_objs[0]["Y"] > 0 else "right_arm"
-            print(f" {arm_type} 开始抓取")
-
-            self.mmk2.reset_start("all_arm")
-            self.grasp_single_target(current_objs[0], arm_type)
-
-        return self._run_task_flow("YOLO抓取流程", _flow)
-
-    def update_aruco_target_pose(self):
-        img_head, img_depth, _, _ = next(self.mmk2.camera)
-        frame, detected_objects = detect_frame(img_head, img_depth, self.camera_intrinsic, self.camera_distCoeffs)
-
-        current_objs = []
-        if len(detected_objects) > 0:
-            print(f"检测到 {len(detected_objects)} 个目标")
-            for obj in detected_objects:
-                print(f"目标信息: {obj}")
-                obj_base_pose = self.convert_camera_to_base(obj)  ## 转换到base坐标系
-                print(f"目标姿态: {obj_base_pose}")
-                base_obj = {
-                    "class": obj["class"],
-                    "X": round(obj_base_pose[0], 4),
-                    "Y": round(obj_base_pose[1], 4),
-                    "Z": round(obj_base_pose[2], 4),
-                }
-                current_objs.append(base_obj)
-            return current_objs[0]
-        else:
-            print("******** 未检测到目标")
-            return None
-
-    def aruco_grasp_workflow(self):
-        self.mmk2.reset_start("all_arm")
-        # 增加一个循环等待3s，没有检测到目标就退出循环
-        target_valid = False
-        for _ in range(30):
-            current_target = self.update_aruco_target_pose()
-            if current_target is not None:
-                target_valid = True
-                break
-            sleep(0.1)
-
-        if target_valid:
-            print("valid target")
-            arm_type = "left_arm" if current_target["Y"] > 0 else "right_arm"
-            print(f" {arm_type}  开始抓取目标")
-            if self.grasp_single_target(current_target, arm_type):
-                print("任务流程完成")
-            else:
-                print("任务流程完成")
-        else:
-            print("没有检测到目标，任务流程结束")
-
     # Backward compatibility for existing callers.
     def _trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
         return self.trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
@@ -609,9 +512,3 @@ class MMK2Controller:
 
     def _trigger_open_door_flow(self):
         return self.trigger_open_door_flow()
-
-    def _trigger_aruco_grasp_flow(self):
-        return self.trigger_aruco_grasp_flow()
-
-    def _trigger_yolo_grasp_flow(self):
-        return self.trigger_yolo_grasp_flow()
