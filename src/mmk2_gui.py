@@ -452,7 +452,7 @@ class MMK2GUI:
             angle_y = 90.0
             angle_z = 0.0
         angle = {"x": angle_x, "y": angle_y, "z": angle_z}
-        self.controller.move_to_click_ready_position(arm_type, ready_distance, angle)
+        self.controller.move_to_ready_position(arm_type, target_pose=None, ready_distance=ready_distance, angle_deg_dict=angle, use_click_target=True)
 
     def _move_grasp_pose(self):
         arm_type = self.arm_type

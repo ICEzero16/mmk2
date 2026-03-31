@@ -429,18 +429,7 @@ class MMK2Controller:
         else:
             print("没有检测到目标，任务流程结束")
 
-    def move_to_click_ready_position(self, arm_type: str, ready_distance: float, angle_deg_dict: dict):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
-        self.move_to_ready_position(
-            arm_type=arm_type,
-            target_pose=self.click_target_base_position,
-            ready_distance=ready_distance,
-            angle_deg_dict=angle_deg_dict,
-        )
-
-    def move_to_ready_position(self, arm_type: str, target_pose, ready_distance, angle_deg_dict):
+    def move_to_ready_position(self, arm_type: str, target_pose, ready_distance, angle_deg_dict, use_click_target=False):
         """
         移动机械臂到准备抓取的位置，其位于 target_pose 的关于 angle_deg_dict 修正的 ready_distance 距离处
 
@@ -452,7 +441,12 @@ class MMK2Controller:
         """
         assert arm_type in ["left_arm", "right_arm"], "Invalid arm type"
         assert all(angle in angle_deg_dict for angle in ["x", "y", "z"]), "Missing angle in angle_deg_dict"
+        target_pose = self.click_target_base_position if use_click_target else target_pose
 
+        if target_pose is None:
+            print("未设置目标点：请先点击图像选择抓取位置，或传入 target_pose")
+            return
+        
         # 如果和目标距离太远，就要移动 spine_position
         self.mmk2.set_robot_spine(1.407 - target_pose["Z"] - 0.45)
 
@@ -520,31 +514,68 @@ class MMK2Controller:
     def set_gripper_val(self, arm_type: str, gripper_val=0.5):
         self.mmk2.set_robot_eef(arm_type, gripper_val)
 
-    def grasp_single_target(
-        self, target_pose, arm_type: str, angle_deg_dict, gripper_val=0.5, ready_distance=0.10, forward_distance=0.16
+    def _execute_target_action(
+        self,
+        target_pose,
+        arm_type: str,
+        angle_deg_dict: dict,
+        gripper_val: float,
+        ready_distance: float,
+        forward_distance: float,
+        target_z_offset: float = 0.0,
+        pre_gripper_val: float = None,
+        post_action=None,
     ):
-        """
-        自动化抓取单个物体，到达 ready_position 后进行抓取，然后返回 ready_position
-        """
         assert arm_type in ["left_arm", "right_arm"], "Invalid arm type"
         assert all(angle in angle_deg_dict for angle in ["x", "y", "z"]), "Missing angle in angle_deg_dict"
 
-        self.set_gripper_val(arm_type=arm_type, gripper_val=1.0)
+        # 避免直接修改输入对象导致上层状态被意外污染
+        adjusted_target_pose = dict(target_pose)
+        adjusted_target_pose["Z"] = adjusted_target_pose["Z"] + target_z_offset
+
+        if pre_gripper_val is not None:
+            self.set_gripper_val(arm_type=arm_type, gripper_val=pre_gripper_val)
 
         self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
+            arm_type=arm_type,
+            target_pose=adjusted_target_pose,
+            ready_distance=ready_distance,
+            angle_deg_dict=angle_deg_dict,
         )
 
         self.move_to_grasp_position(
             arm_type=arm_type,
-            # gripper_val=gripper_val,
             forward_distance=forward_distance,
         )
 
         self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
 
         self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
+            arm_type=arm_type,
+            target_pose=adjusted_target_pose,
+            ready_distance=ready_distance,
+            angle_deg_dict=angle_deg_dict,
+        )
+
+        if post_action is not None:
+            post_action()
+
+    def grasp_single_target(
+        self, target_pose, arm_type: str, angle_deg_dict, gripper_val=0.5, ready_distance=0.10, forward_distance=0.16
+    ):
+        """
+        自动化抓取单个物体，到达 ready_position 后进行抓取，然后返回 ready_position
+        """
+        self._execute_target_action(
+            target_pose=target_pose,
+            arm_type=arm_type,
+            angle_deg_dict=angle_deg_dict,
+            gripper_val=gripper_val,
+            ready_distance=ready_distance,
+            forward_distance=forward_distance,
+            target_z_offset=0.0,
+            pre_gripper_val=1.0,
+            post_action=None,
         )
     
     def place_single_target(
@@ -553,29 +584,17 @@ class MMK2Controller:
         """
         自动化抓取单个物体，到达 ready_position 后进行抓取，然后返回 ready_position
         """
-        assert arm_type in ["left_arm", "right_arm"], "Invalid arm type"
-        assert all(angle in angle_deg_dict for angle in ["x", "y", "z"]), "Missing angle in angle_deg_dict"
-
-
-        target_pose["Z"] += 0.2
-
-        self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
-        )
-
-        self.move_to_grasp_position(
+        self._execute_target_action(
+            target_pose=target_pose,
             arm_type=arm_type,
-            # gripper_val=gripper_val,
+            angle_deg_dict=angle_deg_dict,
+            gripper_val=gripper_val,
+            ready_distance=ready_distance,
             forward_distance=forward_distance,
+            target_z_offset=0.2,
+            pre_gripper_val=None,
+            post_action=lambda: self.mmk2.back_arm(arm_type=arm_type),
         )
-
-        self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
-
-        self.move_to_ready_position(
-            arm_type=arm_type, target_pose=target_pose, ready_distance=ready_distance, angle_deg_dict=angle_deg_dict
-        )
-
-        self.mmk2.back_arm(arm_type=arm_type)
 
 
     def open_door(self, target_pose):
@@ -694,4 +713,3 @@ class MMK2Controller:
         print("==============================\n")
         
         return POT_X, POT_Y, POT_Z
-
