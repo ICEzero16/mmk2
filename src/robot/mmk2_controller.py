@@ -2,14 +2,42 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 import time
 from time import sleep
-from .mmk2_robot import MMK2RealRobot
-from .ROS2Interface import ROS2Node
-from cam_calib import load_camera_params
-from aruco_detect import detect_frame
-from yolo_detect import yolo_detect_frame
 import sys
 import math
 
+from .mmk2_robot import MMK2RealRobot
+from .ROS2Interface import ROS2Node
+from aruco_detect import detect_frame
+from yolo_detect import yolo_detect_frame
+
+
+def load_camera_params(file_path):
+    camera_intrinsic = None
+    camera_distCoeffs = None
+
+    with open(file_path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+
+            if "[Intrinsic Matrix]" in line:
+                f.readline()  # 跳过"fx, fy, cx, cy"标题行
+                matrix = []
+                for _ in range(3):
+                    row = f.readline().strip().split()
+                    matrix.append([float(x) for x in row])
+                camera_intrinsic = np.array(matrix)
+
+            elif "[Distortion Coefficients]" in line:
+                f.readline()  # 跳过"k1, k2, p1, p2, k3"标题行
+                dist_coeffs = []
+                for _ in range(5):
+                    coeff = float(f.readline().strip())
+                    dist_coeffs.append(coeff)
+                camera_distCoeffs = np.array(dist_coeffs)
+
+    return camera_intrinsic, camera_distCoeffs
 
 class MMK2Controller:
     def __init__(self):
