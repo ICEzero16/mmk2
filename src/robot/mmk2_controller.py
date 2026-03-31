@@ -250,29 +250,29 @@ class MMK2Controller:
     def set_head_pose(self, yaw=0, pitch=-1.08):
         self.mmk2.set_robot_head_pose(yaw=yaw, pitch=pitch)
 
-    def _trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+    def _run_task_flow(self, flow_name: str, flow_fn, require_click_target: bool = False):
         if self.task_in_progress:
             print("已有流程正在执行，请等待完成")
-            return
-
-        if self.click_target_base_position is None:
+            return False
+        if require_click_target and self.click_target_base_position is None:
             print("未设置点击位置，请先点击图像选择抓取位置")
-            return
+            return False
+
         self.robot_status = "TASKING"
         self.task_in_progress = True
-
         try:
-            print("启动点击位置抓取流程...")
-            print("使用固定矩阵抓取")
+            print(f"启动{flow_name}...")
+            flow_fn()
+            return True
+        except Exception as e:
+            print(f"{flow_name}异常: {str(e)}")
+            return False
+        finally:
+            self.task_in_progress = False
+            self.robot_status = "IDLE"
 
-            # 执行抓取
-            # self.grasp_single_target_with_fixed_mat(
-            #     target_pose=self.click_target_base_position_with_fixed_mat,
-            #     arm_type=arm_type,
-            #     angle_deg_dict=angle_deg_dict,
-            #     gripper_val=gripper_val,
-            # )
-
+    def trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
             self.grasp_single_target(
                 target_pose=self.click_target_base_position,
                 arm_type=arm_type,
@@ -280,28 +280,10 @@ class MMK2Controller:
                 gripper_val=gripper_val,
             )
 
-        except Exception as e:
-            print(f"点击位置抓取流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
+        return self._run_task_flow("点击位置抓取流程", _flow, require_click_target=True)
 
-    def _trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
-
-        if self.click_target_base_position is None:
-            print("未设置点击位置，请先点击图像选择抓取位置")
-            return
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-
-        try:
-            print("启动点击位置抓取流程...")
-            print("使用固定矩阵抓取")
-
-            # 执行抓取
+    def trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
             self.place_single_target(
                 target_pose=self.click_target_base_position,
                 arm_type=arm_type,
@@ -309,33 +291,10 @@ class MMK2Controller:
                 gripper_val=gripper_val,
             )
 
-            # self.grasp_single_target(
-            #     target_pose=self.click_target_base_position,
-            #     arm_type=arm_type,
-            #     angle_deg_dict=angle_deg_dict,
-            #     gripper_val=gripper_val,
-            # )
+        return self._run_task_flow("点击位置放置流程", _flow, require_click_target=True)
 
-        except Exception as e:
-            print(f"点击位置抓取流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
-
-    def _trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
-
-        if self.click_target_base_position is None:
-            print("未设置点击位置，请先点击图像选择抓取位置")
-            return
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-
-        try:
-            print("启动点击位置移动流程...")
-
+    def trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        def _flow():
             target_pose = self.click_target_base_position
             print("target_pose:", target_pose)
             point3d = np.array([target_pose["X"], target_pose["Y"], target_pose["Z"], 1.0])
@@ -343,7 +302,6 @@ class MMK2Controller:
             tmat_mmk2 = self.tmat_base2world()
             print("tmat_mmk2:", tmat_mmk2)
             posi_world = (tmat_mmk2 @ point3d)[:3]
-            # posi_world = (np.linalg.inv(tmat_mmk2) @ point3d)[:3]
             print("posi_world", posi_world)
             base_obj = {
                 "X": round(posi_world[0], 4),
@@ -352,64 +310,21 @@ class MMK2Controller:
             }
             self._nav2obj(base_obj)
 
-        except Exception as e:
-            print(f"点击位置移动流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
+        return self._run_task_flow("点击位置移动流程", _flow, require_click_target=True)
 
-    def _trigger_open_door_flow(self):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
-
-        if self.click_target_base_position is None:
-            print("未设置点击位置，请先点击图像选择抓取位置")
-            return
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-
-        try:
-            print("启动开门流程...")
-
-            # 执行抓取
+    def trigger_open_door_flow(self):
+        def _flow():
             self.mmk2.reset_start("all_arm")
             self.open_door(self.click_target_base_position)
 
-        except Exception as e:
-            print(f"抓取流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
+        return self._run_task_flow("开门流程", _flow, require_click_target=True)
 
-    def _trigger_aruco_grasp_flow(self):
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
+    def trigger_aruco_grasp_flow(self):
+        return self._run_task_flow("Aruco抓取流程", self.aruco_grasp_workflow)
 
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-        try:
-            print("启动抓取流程...")
-            self.aruco_grasp_workflow()
-        except Exception as e:
-            print(f"抓取流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"  # 恢复空闲状态
-
-    def _trigger_yolo_grasp_flow(self):
+    def trigger_yolo_grasp_flow(self):
         object_type = "banana"
-        if self.task_in_progress:
-            print("已有流程正在执行，请等待完成")
-            return
-
-        self.robot_status = "TASKING"
-        self.task_in_progress = True
-
-        try:
-            print("启动YOLO抓取流程...")
-
+        def _flow():
             # 执行抓取
             img_head, img_depth, _, _ = next(self.mmk2.camera)
             target_dict = None
@@ -448,11 +363,26 @@ class MMK2Controller:
             self.mmk2.reset_start("all_arm")
             self.grasp_single_target(current_objs[0], arm_type)
 
-        except Exception as e:
-            print(f"YOLO抓取流程异常: {str(e)}")
-        finally:
-            self.task_in_progress = False
-            self.robot_status = "IDLE"
+        return self._run_task_flow("YOLO抓取流程", _flow)
+
+    # Backward compatibility for existing callers.
+    def _trigger_select_grasp_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_place_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_place_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_move_flow(self, arm_type: str, gripper_val: float = 0.5, angle_deg_dict: dict = None):
+        return self.trigger_move_flow(arm_type, gripper_val, angle_deg_dict)
+
+    def _trigger_open_door_flow(self):
+        return self.trigger_open_door_flow()
+
+    def _trigger_aruco_grasp_flow(self):
+        return self.trigger_aruco_grasp_flow()
+
+    def _trigger_yolo_grasp_flow(self):
+        return self.trigger_yolo_grasp_flow()
 
     def update_aruco_target_pose(self):
         img_head, img_depth, _, _ = next(self.mmk2.camera)

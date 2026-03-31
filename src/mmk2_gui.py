@@ -341,7 +341,7 @@ class MMK2GUI:
         angle_deg_dict = {"x": angle_x, "y": angle_y, "z": angle_z}
 
         gripper_val = self.gripper_value / 55.0
-        self.controller._trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
+        self.controller.trigger_select_grasp_flow(arm_type, gripper_val, angle_deg_dict)
 
     def _click_move(self):
         print("已点click move")
@@ -357,7 +357,7 @@ class MMK2GUI:
         angle_deg_dict = {"x": angle_x, "y": angle_y, "z": angle_z}
 
         gripper_val = self.gripper_value / 55.0
-        self.controller._trigger_move_flow(arm_type, gripper_val, angle_deg_dict)
+        self.controller.trigger_move_flow(arm_type, gripper_val, angle_deg_dict)
 
     def _pour_low(self):
         self.controller.mmk2.pour_low()
@@ -381,10 +381,10 @@ class MMK2GUI:
         angle_deg_dict = {"x": angle_x, "y": angle_y, "z": angle_z}
 
         gripper_val = 1.0
-        self.controller._trigger_place_flow(arm_type, gripper_val, angle_deg_dict)
+        self.controller.trigger_place_flow(arm_type, gripper_val, angle_deg_dict)
 
     def _open_door(self):
-        self.controller._trigger_open_door_flow()
+        self.controller.trigger_open_door_flow()
 
     def _reset_arm(self, arm):
         self.controller.mmk2.reset_start(arm)
