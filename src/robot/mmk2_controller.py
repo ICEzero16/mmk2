@@ -695,6 +695,3 @@ class MMK2Controller:
         
         return POT_X, POT_Y, POT_Z
 
-
-if __name__ == "__main__":
-    cli_demo()
