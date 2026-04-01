@@ -4,7 +4,7 @@ import cv2
 import pickle
 import numpy as np
 from calib import load_camera_params
-from mmk2_controller import MMK2Controller
+from robot.mmk2_controller import MMK2Controller
 
 
 class SemanticMap:

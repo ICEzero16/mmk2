@@ -12,7 +12,7 @@ from mmk2_types.grpc_msgs import (
     Position,
     Orientation,
 )
-from mmk2_robot import MMK2RealRobot
+from robot.mmk2_robot import MMK2RealRobot
 
 POUR_LOW_JOINT_ACTION = {
     MMK2Components.LEFT_ARM: JointState(position=[0.0265, -1.521, 0.7059, 1.30, 1.5475, 0.2726]),

@@ -1,6 +1,6 @@
 import cv2
 import time
-from mmk2_controller import MMK2Controller
+from robot.mmk2_controller import MMK2Controller
 from detector import create_detector
 
 

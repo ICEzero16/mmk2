@@ -428,7 +428,7 @@ def detect_frame(frame, img_depth, camera_intrinsic, camera_distCoeffs, marker_s
 # 测试函数
 if __name__ == "__main__":
     from calib import load_camera_params
-    from mmk2_controller import MMK2Controller
+    from robot.mmk2_controller import MMK2Controller
     
     camera_intrinsic, camera_distCoeffs = load_camera_params()
     print(f"相机内参: {camera_intrinsic}")
