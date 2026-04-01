@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MMK2 Detector</title>
+  <style>
+    :root {
+      --bg: #0b1118;
+      --panel: #121a24;
+      --card: #182331;
+      --text: #e8eff8;
+      --muted: #8fa3bb;
+      --accent: #15c39a;
+      --danger: #ff8e8e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 20% 10%, #1a2738 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      min-height: 100vh;
+    }
+    .top-tabs {
+      display: flex;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid #2a3d56;
+      background: rgba(8, 14, 20, 0.9);
+      backdrop-filter: blur(4px);
+    }
+    .top-tab {
+      display: inline-block;
+      padding: 7px 12px;
+      border-radius: 9px;
+      border: 1px solid #365273;
+      color: #b8d0ea;
+      text-decoration: none;
+      background: #112030;
+      font-size: 13px;
+    }
+    .top-tab.active {
+      color: #e8fff8;
+      border-color: #2a9e86;
+      background: #184e44;
+    }
+    .wrap {
+      min-height: calc(100vh - 52px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .panel {
+      width: min(1240px, 96vw);
+      background: linear-gradient(180deg, #1a2635 0%, var(--panel) 100%);
+      border: 1px solid #26374d;
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+      display: grid;
+      gap: 12px;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar label {
+      color: #c6d8ec;
+      font-size: 13px;
+    }
+    select, button {
+      background: #0f1722;
+      color: var(--text);
+      border: 1px solid #375172;
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 13px;
+    }
+    button {
+      background: #223449;
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: var(--accent);
+    }
+    .status {
+      color: #9bd9ff;
+      font-size: 13px;
+    }
+    .cfg-grid {
+      display: grid;
+      grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr);
+      gap: 10px;
+    }
+    .cfg-card {
+      background: var(--card);
+      border: 1px solid #2f435d;
+      border-radius: 10px;
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .cfg-card h4 {
+      margin: 0;
+      font-size: 13px;
+      color: #c6d8ec;
+    }
+    .cfg-card pre,
+    .cfg-card textarea {
+      width: 100%;
+      min-height: 110px;
+      max-height: 220px;
+      overflow: auto;
+      margin: 0;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid #355070;
+      background: #0d1622;
+      color: #d4e8ff;
+      font-size: 12px;
+      line-height: 1.45;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      white-space: pre;
+    }
+    .cfg-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cfg-actions button {
+      background: #1f3c55;
+    }
+    .cfg-actions .primary {
+      background: #1a4b43;
+      border-color: #1f7f6d;
+    }
+    .loaded-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #loadedModelSelect {
+      min-width: 360px;
+      max-width: 100%;
+    }
+    .viewer {
+      border: 1px solid #304660;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #0a0f15;
+      display: grid;
+      place-items: center;
+      min-height: 300px;
+      max-height: 68vh;
+    }
+    #detectorFrame {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #0a0f15;
+    }
+    .detections-wrap {
+      background: var(--card);
+      border: 1px solid #2f435d;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .detections-title {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #c6d8ec;
+      text-align: center;
+    }
+    .detections-list {
+      display: grid;
+      gap: 8px;
+      max-height: 28vh;
+      overflow-y: auto;
+    }
+    .det-item {
+      border: 1px solid #365273;
+      border-radius: 8px;
+      padding: 8px;
+      background: #132032;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #d5e8fb;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    .empty {
+      color: var(--muted);
+      text-align: center;
+      font-size: 13px;
+      padding: 14px 8px;
+      border: 1px dashed #38516d;
+      border-radius: 8px;
+    }
+    .error {
+      color: var(--danger);
+    }
+    @media (max-width: 1024px) {
+      .cfg-grid {
+        grid-template-columns: 1fr;
+      }
+      #loadedModelSelect {
+        min-width: 0;
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="top-tabs">
+    <a class="top-tab" href="/">Control</a>
+    <a class="top-tab" href="/pages/perception">Perception</a>
+    <a class="top-tab active" href="/pages/detector">Detector</a>
+    <a class="top-tab" href="/pages/labs">Labs</a>
+  </nav>
+  <main class="wrap">
+    <section class="panel">
+      <div class="toolbar">
+        <label for="detectorSelect">Detector</label>
+        <select id="detectorSelect"></select>
+        <label for="intervalSelect">刷新间隔</label>
+        <select id="intervalSelect">
+          <option value="150">150ms</option>
+          <option value="250" selected>250ms</option>
+          <option value="400">400ms</option>
+          <option value="800">800ms</option>
+        </select>
+        <button id="toggleBtn" type="button">暂停</button>
+        <button id="refreshBtn" type="button">立即刷新</button>
+        <span id="status" class="status">初始化中...</span>
+      </div>
+      <section class="cfg-grid">
+        <div class="cfg-card">
+          <h4>默认 Config（当前 detector）</h4>
+          <pre id="defaultConfigView">{}</pre>
+          <div class="loaded-row">
+            <label for="loadedModelSelect">已加载模型</label>
+            <select id="loadedModelSelect"></select>
+            <button id="switchModelBtn" type="button">切换到已加载</button>
+            <span id="activeModelInfo" class="status"></span>
+          </div>
+        </div>
+        <div class="cfg-card">
+          <h4>编辑 Config（JSON）</h4>
+          <textarea id="configEditor" spellcheck="false"></textarea>
+          <div class="cfg-actions">
+            <button id="resetConfigBtn" type="button">重置为默认值</button>
+            <button id="loadModelBtn" type="button" class="primary">加载模型</button>
+          </div>
+        </div>
+      </section>
+      <div class="viewer">
+        <img id="detectorFrame" alt="detector visualization" />
+      </div>
+      <div class="detections-wrap">
+        <h4 class="detections-title">Detections（居中展示）</h4>
+        <div id="detectionsList" class="detections-list">
+          <div class="empty">等待检测结果...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/static/detector.js"></script>
+</body>
+</html>
