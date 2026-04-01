@@ -1,0 +1,18 @@
+version: "3.9"
+
+services:
+  ros2_jazzy:
+    image: ros2_jazzy_260401:latest
+    container_name: ros2_jazzy
+    network_mode: host
+    restart: always
+    environment:
+      DISPLAY: "${DISPLAY}"
+      ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-99}"
+      RMW_IMPLEMENTATION: "${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+      TF_SERVER_SCRIPT: "${TF_SERVER_SCRIPT:-/home/ubuntu/docker_tf_server.py}"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    command: >
+      bash -lc "source /opt/ros/jazzy/setup.bash &&
+      python3 \"$$TF_SERVER_SCRIPT\""
