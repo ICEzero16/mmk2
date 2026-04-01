@@ -6,11 +6,18 @@ from .ros_provider import (
     Ros2ProviderConfig,
     Ros2TransformProvider,
 )
-from .wrapper import ProviderWrapperConfig, build_transform_provider
+from .wrapper import (
+    ProviderWrapperConfig,
+    TfProviderConfig,
+    build_tf_provider,
+    build_transform_provider,
+)
 
 __all__ = [
     "TransformProvider",
     "IdentityTransformProvider",
+    "TfProviderConfig",
+    "build_tf_provider",
     "ProviderWrapperConfig",
     "build_transform_provider",
     "HttpProviderConfig",

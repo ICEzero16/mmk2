@@ -3,13 +3,13 @@ from scipy.spatial.transform import Rotation
 import math
 
 from .mmk2_robot import MMK2RealRobot
-from .ROS2Interface import ROS2Node
+from tf_provider import TfProviderConfig, build_tf_provider
 from calib import load_camera_params
 
 class MMK2Controller:
     def __init__(self):
         self.mmk2 = MMK2RealRobot(ip="192.168.11.200")
-        self.ros2_node = None
+        self.tf_provider = None
 
         self.robot_status = "IDLE"
         self.task_in_progress = False
@@ -22,10 +22,12 @@ class MMK2Controller:
 
     # ===== 基础控制能力 =====
     def reset_node(self):
-        # if self.ros2_node is not None:
-        #     self.ros2_node.destroy_node()
-        self.ros2_node = ROS2Node()
-        print("Node reset")
+        self.tf_provider = build_tf_provider(
+            tf_config=TfProviderConfig.from_env(),
+            source_frame="head_camera_link",
+            target_frame="base_link",
+        )
+        print("TF provider reset")
 
     def move_by_base(self, direction_str: str, duration: int = 500):
         self.mmk2.control_base_move_by(direction_str=direction_str, duration=duration)
@@ -36,7 +38,7 @@ class MMK2Controller:
     def pcam2world(self, target):
         self.reset_node()
         point3d = np.array([target["X"], target["Y"], target["Z"], 1.0])
-        # self.tmat_headcam2base = self.ros2_node.try_get_tf_matrix("head_camera_link", "base_link")
+        # self.tmat_headcam2base = self.tf_provider.get_transform("base_link", "head_camera_link")
         print("tmat_cam_head:", self.tmat_headcam2base)
         posi_base = self.tmat_headcam2base @ point3d
         print("posi_base:", posi_base)
@@ -179,7 +181,10 @@ class MMK2Controller:
     def tmat_headcam2base(self):
         """获取相机坐标系到基座坐标系的变换矩阵"""
         self.reset_node()
-        return self.ros2_node.try_get_tf_matrix("head_camera_link", "base_link")
+        return self.tf_provider.get_transform(
+            target_frame="base_link",
+            source_frame="head_camera_link",
+        )
 
     @property
     def tmat_base2world(self):

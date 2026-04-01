@@ -19,15 +19,36 @@ class Ros1ProviderConfig:
     timeout_s: float = 0.3
     cache_ttl_s: float = 0.1
     buffer_cache_s: float = 5.0
-    node_name: str = "pc_ros1_tf_provider"
+    node_name: str = "tf_provider_ros1"
 
     @staticmethod
     def from_env() -> "Ros1ProviderConfig":
         return Ros1ProviderConfig(
-            timeout_s=max(0.01, _get_env_float("MMK2_PC_ROS1_TIMEOUT", 0.3)),
-            cache_ttl_s=max(0.0, _get_env_float("MMK2_PC_ROS1_CACHE_TTL", 0.1)),
-            buffer_cache_s=max(0.1, _get_env_float("MMK2_PC_ROS1_BUFFER_CACHE", 5.0)),
-            node_name=os.environ.get("MMK2_PC_ROS1_NODE_NAME", "pc_ros1_tf_provider"),
+            timeout_s=max(
+                0.01,
+                _get_env_float(
+                    "MMK2_TF_ROS1_TIMEOUT",
+                    _get_env_float("MMK2_PC_ROS1_TIMEOUT", 0.3),
+                ),
+            ),
+            cache_ttl_s=max(
+                0.0,
+                _get_env_float(
+                    "MMK2_TF_ROS1_CACHE_TTL",
+                    _get_env_float("MMK2_PC_ROS1_CACHE_TTL", 0.1),
+                ),
+            ),
+            buffer_cache_s=max(
+                0.1,
+                _get_env_float(
+                    "MMK2_TF_ROS1_BUFFER_CACHE",
+                    _get_env_float("MMK2_PC_ROS1_BUFFER_CACHE", 5.0),
+                ),
+            ),
+            node_name=os.environ.get(
+                "MMK2_TF_ROS1_NODE_NAME",
+                os.environ.get("MMK2_PC_ROS1_NODE_NAME", "tf_provider_ros1"),
+            ),
         )
 
 

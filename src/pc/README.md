@@ -1,84 +1,56 @@
 # Point Cloud Module (`src/pc`)
 
-这个模块现在分成两层：
+`pc` 负责点云构建与下采样；坐标变换（TF）由公共模块 `tf_provider` 提供。
 
-- 算法和通用运行参数：`PointCloudConfig`
-- 平台相关 TF 接入：`providers/`（http / ros1 / ros2）
+## 架构拆分
 
-这样迁移到新机器人系统时，点云算法不动，只替换 provider。
+- `pc`:
+  - 深度转点云、过滤、下采样、payload 打包
+- `tf_provider`:
+  - 统一 TF 查询入口
+  - 支持 `http` / `ros1` / `ros2`
 
-## 目录结构
+## 接入时必须确认的信息
 
-- `pc_config.py`
-  - 统一配置 `PointCloudConfig`
-  - 包含：开关、fps、frame、深度过滤、下采样参数
-- `pc_worker.py`
-  - 后台点云构建和发布
-- `providers/wrapper.py`
-  - provider wrapper（根据 `MMK2_PC_PROVIDER` 选择具体 provider）
-- `providers/http_provider/provider.py`
-  - HTTP provider
-- `providers/ros_provider/ros1_provider.py`
-  - ROS1 TF provider
-- `providers/ros_provider/ros2_provider.py`
-  - ROS2 TF provider
+- RGBD 输入接口:
+  - `frame_provider` 需返回 `(frame_id, rgb_bgr, depth_mm)`
+- 相机内参:
+  - `camera_intrinsic` 是 3x3 矩阵
+- 深度单位:
+  - `depth_mm` 是否为毫米；若不是，需要调整 `depth_scale`
+- 坐标系定义:
+  - `source_frame`（深度相机坐标系）
+  - `target_frame`（发布目标坐标系）
+- TF 获取方式:
+  - `MMK2_TF_PROVIDER=http|ros1|ros2`
 
-## 使用这个模块必须填写哪些
+## 关键配置
 
-### 1) `frame_provider`
+### `PointCloudConfig`（`src/pc/pc_config.py`）
 
-`PointCloudWorker` 必须拿到 RGBD 帧，接口如下：
+- 运行控制:
+  - `MMK2_PC_ENABLE`, `MMK2_PC_FPS`
+- 坐标系:
+  - `MMK2_PC_SOURCE_FRAME`, `MMK2_PC_TARGET_FRAME`, `MMK2_PC_ENFORCE_BASE_ORIGIN`
+- 深度与过滤:
+  - `MMK2_PC_STRIDE`, `MMK2_PC_DEPTH_SCALE`, `MMK2_PC_Z_MIN`, `MMK2_PC_Z_MAX`
+- 采样:
+  - `MMK2_PC_SAMPLE_MODE`, `MMK2_PC_VOXEL_SIZE`, `MMK2_PC_FEATURE_RATIO`, `MMK2_PC_MAX_POINTS`
+- raw 输出:
+  - `MMK2_PC_EXPORT_RAW`, `MMK2_PC_RAW_MAX_POINTS`
 
-- 签名：`() -> Optional[Tuple[int, np.ndarray, np.ndarray]]`
-- 返回：`(frame_id, rgb_bgr, depth_mm)`
+### `tf_provider` 配置（跨模块共享）
 
-### 2) 相机内参 `camera_intrinsic`
+- Provider 选择:
+  - `MMK2_TF_PROVIDER=http|ros1|ros2`
+- HTTP provider:
+  - `MMK2_TF_HTTP_URL`, `MMK2_TF_HTTP_TIMEOUT`, `MMK2_TF_HTTP_CACHE_TTL`
+- ROS1 provider:
+  - `MMK2_TF_ROS1_TIMEOUT`, `MMK2_TF_ROS1_CACHE_TTL`, `MMK2_TF_ROS1_BUFFER_CACHE`, `MMK2_TF_ROS1_NODE_NAME`
+- ROS2 provider:
+  - `MMK2_TF_ROS2_TIMEOUT`, `MMK2_TF_ROS2_CACHE_TTL`, `MMK2_TF_ROS2_BUFFER_CACHE`, `MMK2_TF_ROS2_NODE_NAME`
 
-- 3x3 矩阵 `K`
-- 用于深度投影成点云
-
-### 3) `PointCloudConfig`
-
-以下字段是必需语义（可以用默认值）：
-
-- 运行控制：`enabled`, `fps`
-- 坐标系：`source_frame`, `target_frame`, `enforce_base_origin`
-- 投影/过滤：`stride`, `depth_scale`, `z_min`, `z_max`
-- 采样：`sample_mode`, `voxel_size`, `feature_ratio`, `max_points`, `export_raw`, `raw_max_points`
-
-### 4) Provider 选择
-
-通过环境变量选择：
-
-- `MMK2_PC_PROVIDER=http`（默认）
-- `MMK2_PC_PROVIDER=ros1`
-- `MMK2_PC_PROVIDER=ros2`
-
-当 `source_frame == target_frame` 时，wrapper 会自动退化为 `IdentityTransformProvider`（不依赖外部 TF）。
-
-## Provider 配置（归 provider 管）
-
-### HTTP provider
-
-- `MMK2_PC_HTTP_TF_URL`
-- `MMK2_PC_HTTP_TIMEOUT`
-- `MMK2_PC_HTTP_CACHE_TTL`
-
-兼容旧变量：`MMK2_PC_TF_URL`, `MMK2_TF_URL`, `MMK2_PC_TF_TIMEOUT`, `MMK2_PC_TF_CACHE_TTL`。
-
-### ROS1 provider
-
-- `MMK2_PC_ROS1_TIMEOUT`
-- `MMK2_PC_ROS1_CACHE_TTL`
-- `MMK2_PC_ROS1_BUFFER_CACHE`
-- `MMK2_PC_ROS1_NODE_NAME`
-
-### ROS2 provider
-
-- `MMK2_PC_ROS2_TIMEOUT`
-- `MMK2_PC_ROS2_CACHE_TTL`
-- `MMK2_PC_ROS2_BUFFER_CACHE`
-- `MMK2_PC_ROS2_NODE_NAME`
+兼容旧环境变量 `MMK2_PC_*` 的 provider 配置（平滑迁移）。
 
 ## 最小示例
 
@@ -86,7 +58,6 @@
 from pc import PointCloudConfig, PointCloudWorker
 
 pc_cfg = PointCloudConfig.from_env()
-
 worker = PointCloudWorker(
     frame_provider=my_frame_provider,
     camera_intrinsic=K,
@@ -95,4 +66,4 @@ worker = PointCloudWorker(
 worker.start()
 ```
 
-如果你要完全自定义平台接入，也可以直接传 `transform_provider`，绕过 wrapper。
+如需完全自定义 TF 查询，可直接传 `transform_provider` 给 `PointCloudWorker`。

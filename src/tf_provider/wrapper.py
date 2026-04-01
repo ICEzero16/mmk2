@@ -8,25 +8,30 @@ from .ros_provider.ros2_provider import Ros2ProviderConfig, Ros2TransformProvide
 
 
 @dataclass
-class ProviderWrapperConfig:
+class TfProviderConfig:
     provider: str = "http"
 
     @staticmethod
-    def from_env() -> "ProviderWrapperConfig":
-        return ProviderWrapperConfig(
-            provider=os.environ.get("MMK2_PC_PROVIDER", "http").strip().lower(),
+    def from_env() -> "TfProviderConfig":
+        return TfProviderConfig(
+            provider=os.environ.get(
+                "MMK2_TF_PROVIDER",
+                os.environ.get("MMK2_PC_PROVIDER", "http"),
+            )
+            .strip()
+            .lower(),
         )
 
 
-def build_transform_provider(
-    wrapper_config: ProviderWrapperConfig,
+def build_tf_provider(
+    tf_config: TfProviderConfig,
     source_frame: str,
     target_frame: str,
 ) -> TransformProvider:
     if source_frame == target_frame:
         return IdentityTransformProvider()
 
-    provider = wrapper_config.provider
+    provider = tf_config.provider
     if provider == "http":
         return HttpTransformProvider(HttpProviderConfig.from_env())
     if provider == "ros1":
@@ -35,5 +40,11 @@ def build_transform_provider(
         return Ros2TransformProvider(Ros2ProviderConfig.from_env())
 
     raise ValueError(
-        f"unsupported MMK2_PC_PROVIDER={provider!r}, expected one of: http, ros1, ros2"
+        f"unsupported provider={provider!r}, expected one of: http, ros1, ros2 "
+        "(via MMK2_TF_PROVIDER)"
     )
+
+
+# Backward-compatible aliases.
+ProviderWrapperConfig = TfProviderConfig
+build_transform_provider = build_tf_provider

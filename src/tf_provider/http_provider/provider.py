@@ -23,21 +23,30 @@ class HttpProviderConfig:
     def from_env() -> "HttpProviderConfig":
         return HttpProviderConfig(
             tf_url=os.environ.get(
-                "MMK2_PC_HTTP_TF_URL",
-                os.environ.get("MMK2_PC_TF_URL", os.environ.get("MMK2_TF_URL", "http://127.0.0.1:8765/tf")),
+                "MMK2_TF_HTTP_URL",
+                os.environ.get(
+                    "MMK2_PC_HTTP_TF_URL",
+                    os.environ.get("MMK2_PC_TF_URL", os.environ.get("MMK2_TF_URL", "http://127.0.0.1:8765/tf")),
+                ),
             ),
             timeout_s=max(
                 0.1,
                 _get_env_float(
-                    "MMK2_PC_HTTP_TIMEOUT",
-                    _get_env_float("MMK2_PC_TF_TIMEOUT", 0.8),
+                    "MMK2_TF_HTTP_TIMEOUT",
+                    _get_env_float(
+                        "MMK2_PC_HTTP_TIMEOUT",
+                        _get_env_float("MMK2_PC_TF_TIMEOUT", 0.8),
+                    ),
                 ),
             ),
             cache_ttl_s=max(
                 0.0,
                 _get_env_float(
-                    "MMK2_PC_HTTP_CACHE_TTL",
-                    _get_env_float("MMK2_PC_TF_CACHE_TTL", 0.2),
+                    "MMK2_TF_HTTP_CACHE_TTL",
+                    _get_env_float(
+                        "MMK2_PC_HTTP_CACHE_TTL",
+                        _get_env_float("MMK2_PC_TF_CACHE_TTL", 0.2),
+                    ),
                 ),
             ),
         )

@@ -12,7 +12,7 @@ from .pc_geometry import (
     hybrid_feature_downsample,
     transform_points,
 )
-from .providers import ProviderWrapperConfig, TransformProvider, build_transform_provider
+from tf_provider import TfProviderConfig, TransformProvider, build_tf_provider
 
 
 class PointCloudWorker:
@@ -26,7 +26,8 @@ class PointCloudWorker:
         camera_intrinsic: np.ndarray,
         config: PointCloudConfig,
         transform_provider: Optional[TransformProvider] = None,
-        provider_wrapper_config: Optional[ProviderWrapperConfig] = None,
+        tf_provider_config: Optional[TfProviderConfig] = None,
+        provider_wrapper_config: Optional[TfProviderConfig] = None,
         log_fn: Optional[Callable[[str], None]] = None,
     ):
         self.frame_provider = frame_provider
@@ -37,9 +38,9 @@ class PointCloudWorker:
         if transform_provider is not None:
             self.transform_provider = transform_provider
         else:
-            wrapper_cfg = provider_wrapper_config or ProviderWrapperConfig.from_env()
-            self.transform_provider = build_transform_provider(
-                wrapper_config=wrapper_cfg,
+            tf_cfg = tf_provider_config or provider_wrapper_config or TfProviderConfig.from_env()
+            self.transform_provider = build_tf_provider(
+                tf_config=tf_cfg,
                 source_frame=self.config.source_frame,
                 target_frame=self.config.target_frame,
             )
