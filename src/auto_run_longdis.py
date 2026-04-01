@@ -1,16 +1,58 @@
-# from mmk2_controller import MMK2Controller
 from cook.app import PhoneController
 import time
-from catch_basket import ArucoGraspSystemUpdate
 import cv2
 import os
 import numpy as np
 from datetime import datetime
-from cook.cook_process import run_cook_process, run_cook_process_second, run_cook_process_third, run_cook_process_forth
+from cook.cook_process import run_cook_process_third
+from detector import create_detector
+from robot.mmk2_controller import MMK2Controller
 
 line_id_map = {"near": [10, 6, 14, 12], "far": [0, 5, 13, 9]}
 
-def bowl_to_cooker_and_back(controller, bowl_world_pose, aruco_id):
+def detect_target_positions_once(controller, detector, target_ids=None, display=False):
+    """
+    使用 detector + controller 检测单帧 ArUco 并返回 base 坐标:
+    {id: {"X": x, "Y": y, "Z": z}}
+    """
+    camera_data = next(controller.mmk2.camera)
+    if camera_data is None:
+        return {}
+
+    img_head, _, _, _ = camera_data
+    vis_frame, detections = detector.run(
+        img_head,
+        camera_intrinsic=controller.camera_intrinsic,
+        camera_dist_coeffs=controller.camera_distCoeffs,
+    )
+    tmat_cam2base = controller.tmat_headcam2base
+
+    target_positions = {}
+    for det in detections:
+        marker_id = int(det.get("id", -1))
+        if target_ids is not None and marker_id not in target_ids:
+            continue
+        pose_6d = det.get("pose_6d")
+        if not pose_6d or "tvec" not in pose_6d:
+            continue
+
+        tvec = np.asarray(pose_6d["tvec"], dtype=np.float64).reshape(3,)
+        point3d_cam = np.array([tvec[0], tvec[1], tvec[2], 1.0], dtype=np.float64)
+        point3d_base = tmat_cam2base @ point3d_cam
+        target_positions[marker_id] = {
+            "X": float(point3d_base[0]),
+            "Y": float(point3d_base[1]),
+            "Z": float(point3d_base[2]),
+        }
+
+    if display:
+        cv2.imshow("Detect Once", vis_frame)
+        cv2.waitKey(1)
+
+    return target_positions
+
+
+def bowl_to_cooker_and_back(controller, detector, bowl_world_pose, aruco_id):
     arm_type = "left_arm"
     grasp_angle = {"x": 0.0, "y": 90.0, "z": 0.0}
 
@@ -26,7 +68,15 @@ def bowl_to_cooker_and_back(controller, bowl_world_pose, aruco_id):
     
     controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])  # 这里需要根据实际情况调整目标位置，或者直接使用相对移动指令
     time.sleep(2)
-    current_bowl_pose = grasp_system.detect_once(target_ids=[aruco_id], display=False)[aruco_id]
+    current_detected = detect_target_positions_once(
+        controller=controller,
+        detector=detector,
+        target_ids=[aruco_id],
+        display=False,
+    )
+    if aruco_id not in current_detected:
+        raise ValueError(f"未找到目标ID {aruco_id} 的位置")
+    current_bowl_pose = current_detected[aruco_id]
 
     # 2. 机械臂-抓碗
     controller.grasp_single_target(
@@ -82,16 +132,17 @@ if __name__ == "__main__":
 
     target_ids=[17, 30, 16]
         
-    grasp_system = ArucoGraspSystemUpdate(
-        target_ids=target_ids,  # 只抓取ID为20或40的二维码
-        marker_size=0.019,
-        aruco_dict=cv2.aruco.DICT_4X4_1000
+    controller = MMK2Controller()
+    detector = create_detector(
+        "aruco",
+        aruco_dict=cv2.aruco.DICT_4X4_1000,
+        post_kwargs={"marker_size": 0.019},
     )
 
-    grasp_system.controller.mmk2.reset_start("all_arm")
+    controller.mmk2.reset_start("all_arm")
     # grasp_system.controller.set_head_pose(0, 0)
-    grasp_system.controller.set_head_pose(0, -1.08)
-    grasp_system.controller.mmk2.set_robot_spine(0)
+    controller.set_head_pose(0, -1.08)
+    controller.mmk2.set_robot_spine(0)
     time.sleep(1)
     
 
@@ -100,13 +151,18 @@ if __name__ == "__main__":
     phonectl.start_free_cook()
     phonectl.open_weight_popup()
 
-    grasp_system.controller.move_to(table_point)  # 移动到桌子附近的一个位置，准备开始检测和抓取
+    controller.move_to(table_point)  # 移动到桌子附近的一个位置，准备开始检测和抓取
     time.sleep(1)
 
     done_status_list = [0] * len(target_ids)  # 用于记录每个碗的完成状态，0表示未完成，1表示已完成
 
-    filted_target_positions = grasp_system.detect_once(target_ids=target_ids, display=True)
-    tmat_base2world = grasp_system.controller.tmat_base2world
+    filted_target_positions = detect_target_positions_once(
+        controller=controller,
+        detector=detector,
+        target_ids=target_ids,
+        display=True,
+    )
+    tmat_base2world = controller.tmat_base2world
     weight_results = []   # 用于保存 (id, weight)
 
     # time.sleep(100)
@@ -129,7 +185,8 @@ if __name__ == "__main__":
         print(f"找到ID为 {target_id} 的碗")
 
         bowl_to_cooker_and_back(
-            grasp_system.controller,
+            controller,
+            detector,
             current_target_world_position,
             target_id
         )
@@ -178,9 +235,9 @@ if __name__ == "__main__":
 
     print(f"称重结果已保存到: {file_path}")
 
-    grasp_system.controller.move_by_base("backward", duration=2000)
+    controller.move_by_base("backward", duration=2000)
     time.sleep(2)
-    grasp_system.controller.mmk2.reset_stop()
+    controller.mmk2.reset_stop()
     phonectl.close_weight_popup()
 
     run_cook_process_third(phonectl)
