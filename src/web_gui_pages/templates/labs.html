@@ -5,16 +5,45 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MMK2 Labs</title>
   <style>
+    :root {
+      --bg: #0b1118;
+      --text: #e8eff8;
+    }
     body {
       margin: 0;
       font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: #0f1720;
-      color: #e8eff8;
-      padding: 20px;
+      background: radial-gradient(circle at 20% 10%, #1a2738 0%, var(--bg) 55%);
+      color: var(--text);
+    }
+    .top-tabs {
+      display: flex;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid #2a3d56;
+      background: rgba(8, 14, 20, 0.9);
+      backdrop-filter: blur(4px);
+    }
+    .top-tab {
+      display: inline-block;
+      padding: 7px 12px;
+      border-radius: 9px;
+      border: 1px solid #365273;
+      color: #b8d0ea;
+      text-decoration: none;
+      background: #112030;
+      font-size: 13px;
+    }
+    .top-tab.active {
+      color: #e8fff8;
+      border-color: #2a9e86;
+      background: #184e44;
+    }
+    .wrap {
+      padding: 16px;
     }
     a { color: #7dd3fc; text-decoration: none; }
     .card {
-      max-width: 780px;
+      max-width: 900px;
       background: #1a2432;
       border: 1px solid #2d3f56;
       border-radius: 10px;
@@ -23,10 +52,16 @@
   </style>
 </head>
 <body>
-  <div class="card">
-    <h3>扩展页占位（Labs）</h3>
-    <p>这里可以继续加调参面板、标定页、任务编排页等功能。</p>
-    <p><a href="/">返回主控页</a></p>
+  <nav class="top-tabs">
+    <a class="top-tab" href="/">Control</a>
+    <a class="top-tab active" href="/pages/labs">Labs</a>
+  </nav>
+  <div class="wrap">
+    <div class="card">
+      <h3>扩展页占位（Labs）</h3>
+      <p>这里可以继续加调参面板、标定页、任务编排页等功能。</p>
+      <p><a href="/">返回主控页</a></p>
+    </div>
   </div>
 </body>
 </html>

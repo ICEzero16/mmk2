@@ -54,6 +54,10 @@ class MMK2WebGUI:
         self.stop_event = threading.Event()
 
         self.app = Flask(__name__, template_folder=TEMPLATE_DIR)
+        # Keep template changes visible without enabling Flask debug mode.
+        self.app.config["TEMPLATES_AUTO_RELOAD"] = True
+        self.app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+        self.app.jinja_env.auto_reload = True
         self._setup_routes()
 
         self.capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
@@ -294,6 +298,14 @@ class MMK2WebGUI:
 
     def _setup_routes(self):
         app = self.app
+
+        @app.after_request
+        def add_no_cache_headers(resp):
+            if resp.mimetype == "text/html":
+                resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+                resp.headers["Pragma"] = "no-cache"
+                resp.headers["Expires"] = "0"
+            return resp
 
         @app.route("/")
         def index():
