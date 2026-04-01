@@ -17,6 +17,8 @@
       font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
       background: radial-gradient(circle at 20% 10%, #1a2738 0%, var(--bg) 55%);
       color: var(--text);
+      height: 100vh;
+      overflow: hidden;
     }
     .top-tabs {
       display: flex;
@@ -43,10 +45,14 @@
     }
     .wrap {
       padding: 14px;
-      min-height: calc(100vh - 48px);
+      height: calc(100vh - 48px);
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr;
       gap: 12px;
+      max-width: 1600px;
+      margin: 0 auto;
+      align-content: start;
+      overflow-y: auto;
     }
     .panel {
       background: linear-gradient(180deg, #1a2635 0%, var(--panel) 100%);
@@ -62,36 +68,48 @@
     }
     .view-box {
       width: 100%;
-      aspect-ratio: 16 / 9;
+      height: 420px;
+      max-height: calc(100vh - 250px);
       border: 1px solid #304660;
       border-radius: 10px;
       overflow: hidden;
       background: #0a0f15;
     }
-    #rgbView {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      display: block;
-    }
     #pcdView {
       width: 100%;
       height: 100%;
-      display: grid;
-      place-items: center;
-      color: #8fa3bb;
-      font-size: 13px;
-      text-align: center;
-      padding: 16px;
-      white-space: pre-line;
+      display: block;
     }
     .hint {
       margin-top: 8px;
       color: #8fa3bb;
       font-size: 13px;
     }
+    .status-row {
+      margin-top: 8px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .chip {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #112030;
+      border: 1px solid #355070;
+      font-size: 12px;
+      color: #b8d0ea;
+    }
+    #pcStatus {
+      color: #9bd9ff;
+      font-size: 13px;
+    }
     @media (max-width: 1100px) {
-      .wrap { grid-template-columns: 1fr; }
+      .view-box {
+        height: 320px;
+        max-height: calc(100vh - 220px);
+      }
     }
   </style>
 </head>
@@ -104,22 +122,20 @@
 
   <div class="wrap">
     <section class="panel">
-      <h4>RGB</h4>
-      <div class="view-box">
-        <img id="rgbView" src="/stream.mjpeg" alt="RGB Stream" />
-      </div>
-      <div class="hint">左侧是相机 RGB 实时画面。</div>
-    </section>
-
-    <section class="panel">
       <h4>PointCloud</h4>
       <div class="view-box">
-        <div id="pcdView">PointCloud 预留区域
-下一步接 three.js + websocket
-并将点云变换到 base/map 坐标系（地面朝下）</div>
+        <div id="pcdView"></div>
       </div>
-      <div class="hint">右侧是点云窗口（本页为新标签独立功能，不放在 Control 页）。</div>
+      <div class="status-row">
+        <span class="chip" id="pcFrame">frame: -</span>
+        <span class="chip" id="pcCount">points: 0</span>
+        <span class="chip" id="pcCoord">target: base_link</span>
+        <span id="pcStatus">等待点云数据...</span>
+      </div>
+      <div class="hint">本页仅展示点云窗口。</div>
     </section>
   </div>
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="/static/perception.js"></script>
 </body>
 </html>

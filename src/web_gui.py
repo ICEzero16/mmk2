@@ -13,8 +13,11 @@ import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, request, render_template
 
+from pc import PointCloudConfig, PointCloudWorker
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.join(BASE_DIR, "web_gui_pages", "templates")
+STATIC_DIR = os.path.join(BASE_DIR, "web_gui_pages", "static")
 
 
 
@@ -53,7 +56,10 @@ class MMK2WebGUI:
         self.action_executor = ThreadPoolExecutor(max_workers=1)
         self.stop_event = threading.Event()
 
-        self.app = Flask(__name__, template_folder=TEMPLATE_DIR)
+        self.pc_config = PointCloudConfig.from_env()
+        self.pc_worker = None
+
+        self.app = Flask(__name__, template_folder=TEMPLATE_DIR, static_folder=STATIC_DIR, static_url_path="/static")
         # Keep template changes visible without enabling Flask debug mode.
         self.app.config["TEMPLATES_AUTO_RELOAD"] = True
         self.app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -62,6 +68,7 @@ class MMK2WebGUI:
 
         self.capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
         self.capture_thread.start()
+        self._start_pointcloud_worker()
 
         self.log("Web GUI initialized")
 
@@ -210,6 +217,25 @@ class MMK2WebGUI:
         self._update_state_from_params(params)
         self.log(f"action queued: {action}")
         self.action_executor.submit(self._execute_action, action)
+
+    def _snapshot_latest_rgbd(self):
+        with self.frame_cond:
+            if self.latest_head is None or self.latest_depth is None:
+                return None
+            return self.frame_id, self.latest_head.copy(), self.latest_depth.copy()
+
+    def _start_pointcloud_worker(self):
+        if not self.pc_config.enabled:
+            self.log("PointCloud worker disabled by MMK2_PC_ENABLE=0")
+            return
+
+        self.pc_worker = PointCloudWorker(
+            frame_provider=self._snapshot_latest_rgbd,
+            camera_intrinsic=self.controller.camera_intrinsic,
+            config=self.pc_config,
+            log_fn=self.log,
+        )
+        self.pc_worker.start()
 
     def _execute_action(self, action):
         s, angles, gripper_val = self._snapshot_controls()
@@ -364,9 +390,25 @@ class MMK2WebGUI:
                 lines = list(self.logs)
             return jsonify({"ok": True, "logs": lines})
 
+        @app.route("/api/pcd")
+        def api_pcd():
+            if self.pc_worker is None:
+                return jsonify({"ok": False, "error": "pointcloud worker disabled"}), 503
+
+            payload = self.pc_worker.get_latest_payload()
+            if payload is None:
+                err = self.pc_worker.get_latest_error() or "pointcloud not ready"
+                return jsonify({"ok": False, "error": err}), 503
+            return jsonify(payload)
+
     def run(self):
         self.log(f"Starting web server at http://{self.host}:{self.port}")
-        self.app.run(host=self.host, port=self.port, debug=False, threaded=True)
+        try:
+            self.app.run(host=self.host, port=self.port, debug=False, threaded=True)
+        finally:
+            self.stop_event.set()
+            if self.pc_worker is not None:
+                self.pc_worker.stop()
 
 
 def main():
