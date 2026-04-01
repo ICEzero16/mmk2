@@ -64,6 +64,8 @@ class MMK2WebGUI:
         self.detector_lock = threading.Lock()
         self.detector_run_lock = threading.Lock()
         self.detector_cache = {}
+        self.detector_runtime_key = None
+        self.detector_runtime_instance = None
         registry = getattr(DetectorWrapper, "_REGISTRY", {}) or {}
         supported = tuple(sorted(registry.keys()))
         self.supported_detectors = supported if supported else ("aruco", "yolo")
@@ -397,27 +399,69 @@ class MMK2WebGUI:
             )
         return create_detector(name)
 
-    def _load_detector(self, detector_name: str, config=None):
+    def _next_default_display_name(self, detector_name: str):
+        name = str(detector_name or "").strip().lower()
+        with self.detector_lock:
+            count = sum(1 for item in self.detector_cache.values() if item.get("name") == name)
+        return f"{name}_{count + 1}"
+
+    def _load_detector(self, detector_name: str, config=None, model_name: str = None):
         name = str(detector_name or "").strip().lower()
         if name not in self.supported_detectors:
             supported = ", ".join(self.supported_detectors)
             raise ValueError(f"unsupported detector '{name}', supported: {supported}")
 
+        explicit_display_name = str(model_name or "").strip()
         normalized_config = self._normalize_detector_config(name, config)
         cache_key = self._detector_cache_key(name, normalized_config)
 
         with self.detector_lock:
+            if explicit_display_name:
+                duplicate = any(
+                    str(item.get("display_name", "")).strip().lower() == explicit_display_name.lower()
+                    for item in self.detector_cache.values()
+                )
+                if duplicate:
+                    raise ValueError(f"duplicate model name: '{explicit_display_name}'")
+
             existing = self.detector_cache.get(cache_key)
             if existing is not None:
+                # If same config but new explicit name, keep the old profile and add a new named one.
+                if explicit_display_name and explicit_display_name != existing.get("display_name", existing.get("name")):
+                    alias_key = f"{cache_key}::name::{explicit_display_name}"
+                    alias_existing = self.detector_cache.get(alias_key)
+                    if alias_existing is not None:
+                        self.detector_active_key = alias_key
+                        if self.detector_runtime_key != alias_key:
+                            self.detector_runtime_key = None
+                            self.detector_runtime_instance = None
+                        return alias_key, alias_existing, True
+
+                    alias_entry = {
+                        "key": alias_key,
+                        "name": name,
+                        "display_name": explicit_display_name,
+                        "config": normalized_config,
+                        "created_ts": time.time(),
+                    }
+                    self.detector_cache[alias_key] = alias_entry
+                    self.detector_active_key = alias_key
+                    self.detector_runtime_key = None
+                    self.detector_runtime_instance = None
+                    return alias_key, alias_entry, False
+
                 self.detector_active_key = cache_key
+                if self.detector_runtime_key != cache_key:
+                    self.detector_runtime_key = None
+                    self.detector_runtime_instance = None
                 return cache_key, existing, True
 
-        detector = self._create_detector_with_config(name, normalized_config)
+        display_name = explicit_display_name or self._next_default_display_name(name)
         entry = {
             "key": cache_key,
             "name": name,
+            "display_name": display_name,
             "config": normalized_config,
-            "detector": detector,
             "created_ts": time.time(),
         }
         with self.detector_lock:
@@ -426,9 +470,16 @@ class MMK2WebGUI:
                 self.detector_cache[cache_key] = entry
                 self.log(f"detector loaded: {name} key={cache_key[:24]}...")
                 self.detector_active_key = cache_key
+                self.detector_runtime_key = None
+                self.detector_runtime_instance = None
                 return cache_key, entry, False
 
+            if explicit_display_name:
+                existing["display_name"] = explicit_display_name
             self.detector_active_key = cache_key
+            if self.detector_runtime_key != cache_key:
+                self.detector_runtime_key = None
+                self.detector_runtime_instance = None
             return cache_key, existing, True
 
     def _switch_active_detector(self, detector_key: str):
@@ -438,6 +489,23 @@ class MMK2WebGUI:
             if entry is None:
                 return None
             self.detector_active_key = key
+            if self.detector_runtime_key != key:
+                self.detector_runtime_key = None
+                self.detector_runtime_instance = None
+            return entry
+
+    def _remove_detector(self, detector_key: str):
+        key = str(detector_key or "").strip()
+        with self.detector_lock:
+            entry = self.detector_cache.pop(key, None)
+            if entry is None:
+                return None
+
+            if self.detector_active_key == key:
+                self.detector_active_key = None
+            if self.detector_runtime_key == key:
+                self.detector_runtime_key = None
+                self.detector_runtime_instance = None
             return entry
 
     def _ensure_active_detector(self):
@@ -446,10 +514,18 @@ class MMK2WebGUI:
             if active_key is not None and active_key in self.detector_cache:
                 return active_key
 
-        default_name = "yolo" if "yolo" in self.supported_detectors else self.supported_detectors[0]
-        default_cfg = self.detector_default_configs.get(default_name, {})
-        key, _, _ = self._load_detector(default_name, default_cfg)
-        return key
+            if self.detector_cache:
+                # Prefer reusing an existing loaded config profile before creating a new default one.
+                entries = list(self.detector_cache.values())
+                entries.sort(key=lambda x: float(x.get("created_ts", 0.0)), reverse=True)
+                chosen_key = entries[0]["key"]
+                self.detector_active_key = chosen_key
+                if self.detector_runtime_key != chosen_key:
+                    self.detector_runtime_key = None
+                    self.detector_runtime_instance = None
+                return chosen_key
+
+        raise RuntimeError("尚未加载任何 detector，请先在 Detector 页面点击“加载模型”")
 
     def _list_loaded_detectors(self):
         with self.detector_lock:
@@ -462,6 +538,7 @@ class MMK2WebGUI:
                 {
                     "key": item["key"],
                     "name": item["name"],
+                    "display_name": item.get("display_name", item["name"]),
                     "config": item["config"],
                     "created_ts": float(item.get("created_ts", 0.0)),
                     "active": item["key"] == active_key,
@@ -472,6 +549,17 @@ class MMK2WebGUI:
     def _get_detector_entry(self, detector_key: str):
         with self.detector_lock:
             return self.detector_cache.get(detector_key)
+
+    def _get_or_build_runtime_detector(self, detector_key: str, entry: dict):
+        with self.detector_lock:
+            if self.detector_runtime_key == detector_key and self.detector_runtime_instance is not None:
+                return self.detector_runtime_instance
+
+        detector = self._create_detector_with_config(entry["name"], entry["config"])
+        with self.detector_lock:
+            self.detector_runtime_key = detector_key
+            self.detector_runtime_instance = detector
+        return detector
 
     def _run_detector_on_latest_frame(self, detector_key: str = None):
         snap = self._snapshot_latest_head()
@@ -487,13 +575,13 @@ class MMK2WebGUI:
             raise RuntimeError("指定 detector 未加载，请先加载模型")
 
         detector_name = entry["name"]
-        detector = entry["detector"]
         run_kwargs = {}
         if detector_name == "aruco":
             run_kwargs["camera_intrinsic"] = self.controller.camera_intrinsic
             run_kwargs["camera_dist_coeffs"] = self.controller.camera_distCoeffs
 
         with self.detector_run_lock:
+            detector = self._get_or_build_runtime_detector(detector_key, entry)
             vis_frame, detections = detector.run(img_head, **run_kwargs)
         ok, enc = cv2.imencode(
             ".jpg",
@@ -507,6 +595,7 @@ class MMK2WebGUI:
             "ok": True,
             "frame_id": int(frame_id),
             "detector": detector_name,
+            "display_name": entry.get("display_name", detector_name),
             "detector_key": detector_key,
             "detector_config": entry["config"],
             "count": int(len(detections)),
@@ -728,6 +817,7 @@ class MMK2WebGUI:
             data = request.get_json(silent=True) or {}
             detector_name = str(data.get("name", "")).strip().lower()
             config = data.get("config", {}) or {}
+            model_name = str(data.get("model_name", "")).strip()
             if not detector_name:
                 return jsonify({"ok": False, "error": "missing detector name"}), 400
 
@@ -744,11 +834,12 @@ class MMK2WebGUI:
                 )
 
             try:
-                cache_key, entry, cache_hit = self._load_detector(detector_name, config=config)
+                cache_key, entry, cache_hit = self._load_detector(detector_name, config=config, model_name=model_name)
                 return jsonify(
                     {
                         "ok": True,
                         "detector": detector_name,
+                        "display_name": entry.get("display_name", detector_name),
                         "detector_key": cache_key,
                         "config": entry["config"],
                         "cache_hit": bool(cache_hit),
@@ -775,7 +866,29 @@ class MMK2WebGUI:
                     "ok": True,
                     "active_key": self.detector_active_key,
                     "detector": entry["name"],
+                    "display_name": entry.get("display_name", entry["name"]),
                     "config": entry["config"],
+                    "loaded": self._list_loaded_detectors(),
+                }
+            )
+
+        @app.route("/api/detector/remove", methods=["POST"])
+        def api_detector_remove():
+            data = request.get_json(silent=True) or {}
+            detector_key = str(data.get("key", "")).strip()
+            if not detector_key:
+                return jsonify({"ok": False, "error": "missing detector key"}), 400
+
+            removed = self._remove_detector(detector_key)
+            if removed is None:
+                return jsonify({"ok": False, "error": "detector key not found"}), 404
+
+            return jsonify(
+                {
+                    "ok": True,
+                    "removed_key": detector_key,
+                    "removed_name": removed.get("display_name", removed.get("name")),
+                    "active_key": self.detector_active_key,
                     "loaded": self._list_loaded_detectors(),
                 }
             )

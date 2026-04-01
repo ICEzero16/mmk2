@@ -80,6 +80,15 @@
       padding: 7px 9px;
       font-size: 13px;
     }
+    input[type="text"] {
+      background: #0f1722;
+      color: var(--text);
+      border: 1px solid #375172;
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 13px;
+      min-width: 220px;
+    }
     button {
       background: #223449;
       cursor: pointer;
@@ -234,11 +243,11 @@
           <option value="400">400ms</option>
           <option value="800">800ms</option>
         </select>
-        <button id="toggleBtn" type="button">暂停</button>
+        <button id="toggleBtn" type="button">继续</button>
         <button id="refreshBtn" type="button">立即刷新</button>
         <span id="status" class="status">初始化中...</span>
       </div>
-      <section class="cfg-grid">
+      <section id="detectorConfigPanel" class="cfg-grid">
         <div class="cfg-card">
           <h4>默认 Config（当前 detector）</h4>
           <pre id="defaultConfigView">{}</pre>
@@ -246,6 +255,7 @@
             <label for="loadedModelSelect">已加载模型</label>
             <select id="loadedModelSelect"></select>
             <button id="switchModelBtn" type="button">切换到已加载</button>
+            <button id="removeModelBtn" type="button">移除已加载</button>
             <span id="activeModelInfo" class="status"></span>
           </div>
         </div>
@@ -253,6 +263,7 @@
           <h4>编辑 Config（JSON）</h4>
           <textarea id="configEditor" spellcheck="false"></textarea>
           <div class="cfg-actions">
+            <input id="modelNameInput" type="text" placeholder="模型名称（默认 detector 名）" />
             <button id="resetConfigBtn" type="button">重置为默认值</button>
             <button id="loadModelBtn" type="button" class="primary">加载模型</button>
           </div>

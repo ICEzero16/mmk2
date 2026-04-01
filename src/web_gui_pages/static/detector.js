@@ -6,16 +6,19 @@
   var statusEl = document.getElementById("status");
   var frameEl = document.getElementById("detectorFrame");
   var detectionsListEl = document.getElementById("detectionsList");
+  var detectorConfigPanel = document.getElementById("detectorConfigPanel");
 
   var defaultConfigView = document.getElementById("defaultConfigView");
   var configEditor = document.getElementById("configEditor");
+  var modelNameInput = document.getElementById("modelNameInput");
   var resetConfigBtn = document.getElementById("resetConfigBtn");
   var loadModelBtn = document.getElementById("loadModelBtn");
   var loadedModelSelect = document.getElementById("loadedModelSelect");
   var switchModelBtn = document.getElementById("switchModelBtn");
+  var removeModelBtn = document.getElementById("removeModelBtn");
   var activeModelInfo = document.getElementById("activeModelInfo");
 
-  var running = true;
+  var running = false;
   var inFlight = false;
   var timer = null;
   var pollIntervalMs = 250;
@@ -28,6 +31,11 @@
   function setStatus(msg, isErr) {
     statusEl.textContent = msg;
     statusEl.classList.toggle("error", !!isErr);
+  }
+
+  function updateConfigPanelVisibility() {
+    if (!detectorConfigPanel) return;
+    detectorConfigPanel.style.display = running ? "none" : "grid";
   }
 
   function pretty(obj) {
@@ -76,19 +84,33 @@
   }
 
   function loadedLabel(item) {
-    var cfg = item && item.config ? item.config : {};
-    var keyShort = item && item.key ? String(item.key).slice(0, 20) + "..." : "-";
-    return String(item.name || "detector") + " | " + keyShort + " | " + pretty(cfg).replace(/\s+/g, " ").slice(0, 88);
+    return String((item && (item.display_name || item.name)) || "detector");
+  }
+
+  function getVisibleLoadedModels() {
+    var selectedDetector = String(detectorSelect.value || defaultDetectorName || "").trim();
+    if (!selectedDetector) return [];
+    return loadedModels.filter(function (item) {
+      return String(item && item.name || "") === selectedDetector;
+    });
   }
 
   function renderLoadedModels() {
-    if (!Array.isArray(loadedModels) || loadedModels.length === 0) {
+    var visibleModels = getVisibleLoadedModels();
+    if (!Array.isArray(visibleModels) || visibleModels.length === 0) {
       loadedModelSelect.innerHTML = '<option value="">(无已加载模型)</option>';
-      activeModelInfo.textContent = "active: none";
+      var activeAll = loadedModels.find(function (x) {
+        return x.key === activeModelKey;
+      });
+      if (activeAll) {
+        activeModelInfo.textContent = "active(其他类型): " + loadedLabel(activeAll);
+      } else {
+        activeModelInfo.textContent = "active: none";
+      }
       return;
     }
 
-    loadedModelSelect.innerHTML = loadedModels
+    loadedModelSelect.innerHTML = visibleModels
       .map(function (item) {
         var selected = item.key === activeModelKey ? " selected" : "";
         return (
@@ -103,10 +125,21 @@
       })
       .join("");
 
-    var active = loadedModels.find(function (x) {
+    var active = visibleModels.find(function (x) {
       return x.key === activeModelKey;
     });
-    activeModelInfo.textContent = active ? "active: " + loadedLabel(active) : "active: none";
+    if (active) {
+      activeModelInfo.textContent = "active: " + loadedLabel(active);
+      return;
+    }
+    var activeAll = loadedModels.find(function (x) {
+      return x.key === activeModelKey;
+    });
+    if (activeAll) {
+      activeModelInfo.textContent = "active(其他类型): " + loadedLabel(activeAll);
+    } else {
+      activeModelInfo.textContent = "active: none";
+    }
   }
 
   function applyActiveModelToEditor() {
@@ -114,8 +147,12 @@
       return x.key === activeModelKey;
     });
     if (!active) return;
-    if (active.name && detectorSelect.querySelector('option[value="' + String(active.name) + '"]')) {
-      detectorSelect.value = String(active.name);
+    var selectedDetector = String(detectorSelect.value || defaultDetectorName || "").trim();
+    if (selectedDetector && String(active.name || "") !== selectedDetector) {
+      return;
+    }
+    if (modelNameInput) {
+      modelNameInput.value = String(active.display_name || active.name || detectorSelect.value || "");
     }
     renderDefaultsAndEditor(false);
     configEditor.value = pretty(active.config || {});
@@ -127,11 +164,22 @@
     return cfg == null ? {} : cfg;
   }
 
+  function suggestModelName(detectorName) {
+    var name = String(detectorName || detectorSelect.value || defaultDetectorName || "detector").trim();
+    var count = loadedModels.filter(function (item) {
+      return String(item.name || "") === name;
+    }).length;
+    return name + "_" + String(count + 1);
+  }
+
   function renderDefaultsAndEditor(useDefaultInEditor) {
     var defaults = getSelectedDetectorDefaults();
     defaultConfigView.textContent = pretty(defaults);
     if (useDefaultInEditor) {
       configEditor.value = pretty(defaults);
+    }
+    if (modelNameInput && !String(modelNameInput.value || "").trim()) {
+      modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
     }
   }
 
@@ -213,6 +261,9 @@
     }
     renderLoadedModels();
     applyActiveModelToEditor();
+    if (modelNameInput && !String(modelNameInput.value || "").trim()) {
+      modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
+    }
   }
 
   function parseConfigEditor() {
@@ -234,6 +285,15 @@
   async function loadModelWithEditorConfig() {
     var detectorName = detectorSelect.value || defaultDetectorName;
     var cfg = parseConfigEditor();
+    var modelName = String((modelNameInput && modelNameInput.value) || "").trim();
+    if (modelName) {
+      var duplicated = loadedModels.some(function (item) {
+        return String((item && (item.display_name || "") )).trim().toLowerCase() === modelName.toLowerCase();
+      });
+      if (duplicated) {
+        throw new Error("模型名称重复，请换一个名字");
+      }
+    }
 
     setStatus("模型加载中，请稍候...", false);
     var resp = await fetch("/api/detector/load?t=" + Date.now(), {
@@ -242,6 +302,7 @@
       body: JSON.stringify({
         name: detectorName,
         config: cfg,
+        model_name: modelName,
       }),
     });
     var data = await resp.json();
@@ -253,6 +314,9 @@
     activeModelKey = data.active_key || data.detector_key || null;
     renderLoadedModels();
     applyActiveModelToEditor();
+    if (modelNameInput && data.display_name) {
+      modelNameInput.value = String(data.display_name);
+    }
     setStatus(data.cache_hit ? "已切换到缓存模型" : "模型加载成功", false);
   }
 
@@ -278,8 +342,37 @@
     setStatus("已切换到所选模型", false);
   }
 
+  async function removeLoadedModel() {
+    var key = String(loadedModelSelect.value || "").trim();
+    if (!key) {
+      throw new Error("请先选择要移除的模型");
+    }
+
+    var resp = await fetch("/api/detector/remove?t=" + Date.now(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: key }),
+    });
+    var data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || "HTTP " + resp.status);
+    }
+    loadedModels = Array.isArray(data.loaded) ? data.loaded : [];
+    activeModelKey = data.active_key || null;
+    renderLoadedModels();
+    applyActiveModelToEditor();
+    if (modelNameInput && !String(modelNameInput.value || "").trim()) {
+      modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
+    }
+    setStatus("已移除模型: " + String(data.removed_name || data.removed_key || key), false);
+  }
+
   detectorSelect.addEventListener("change", function () {
+    if (modelNameInput) {
+      modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
+    }
     renderDefaultsAndEditor(true);
+    renderLoadedModels();
   });
 
   intervalSelect.addEventListener("change", function () {
@@ -317,24 +410,42 @@
     }
   });
 
+  if (removeModelBtn) {
+    removeModelBtn.addEventListener("click", async function () {
+      try {
+        await removeLoadedModel();
+      } catch (err) {
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
+    });
+  }
+
   toggleBtn.addEventListener("click", function () {
     running = !running;
     toggleBtn.textContent = running ? "暂停" : "继续";
+    updateConfigPanelVisibility();
     if (running) {
       fetchDetections();
+      setStatus("运行中：配置面板已隐藏，点击“暂停”后可编辑/加载模型", false);
     } else if (timer) {
       clearTimeout(timer);
       timer = null;
+      setStatus("已暂停：可编辑配置、加载/切换/移除模型", false);
     }
   });
 
   (async function init() {
     try {
       await syncDetectorMeta();
+      if (toggleBtn) {
+        toggleBtn.textContent = "继续";
+      }
+      if (modelNameInput && !String(modelNameInput.value || "").trim()) {
+        modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
+      }
       renderDefaultsAndEditor(true);
-      setStatus("detector 已就绪，请先加载模型", false);
-      await loadModelWithEditorConfig();
-      fetchDetections();
+      setStatus("已暂停：请先编辑 JSON 并点击“加载模型”", false);
+      updateConfigPanelVisibility();
     } catch (err) {
       setStatus("初始化失败: " + (err && err.message ? err.message : String(err)), true);
     }
