@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 
 import argparse
+import base64
+import json
 import os
 import threading
 import time
@@ -13,6 +15,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, request, render_template
 
+from detector import DEFAULT_ARUCO_CONFIG, DEFAULT_YOLO_CONFIG, DetectorWrapper, create_detector
 from pc import PointCloudConfig, PointCloudWorker
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +61,14 @@ class MMK2WebGUI:
 
         self.pc_config = PointCloudConfig.from_env()
         self.pc_worker = None
+        self.detector_lock = threading.Lock()
+        self.detector_run_lock = threading.Lock()
+        self.detector_cache = {}
+        registry = getattr(DetectorWrapper, "_REGISTRY", {}) or {}
+        supported = tuple(sorted(registry.keys()))
+        self.supported_detectors = supported if supported else ("aruco", "yolo")
+        self.detector_default_configs = self._build_detector_default_configs()
+        self.detector_active_key = None
 
         self.app = Flask(__name__, template_folder=TEMPLATE_DIR, static_folder=STATIC_DIR, static_url_path="/static")
         # Keep template changes visible without enabling Flask debug mode.
@@ -223,6 +234,228 @@ class MMK2WebGUI:
             if self.latest_head is None or self.latest_depth is None:
                 return None
             return self.frame_id, self.latest_head.copy(), self.latest_depth.copy()
+
+    def _snapshot_latest_head(self):
+        with self.frame_cond:
+            if self.latest_head is None:
+                return None
+            return self.frame_id, self.latest_head.copy()
+
+    def _build_detector_default_configs(self):
+        cfg = {}
+        cfg["yolo"] = {
+            "model_path": str(DEFAULT_YOLO_CONFIG.get("model_path", "yolo11x.onnx")),
+            "conf_threshold": float(DEFAULT_YOLO_CONFIG.get("conf_threshold", 0.6)),
+            "class_whitelist": DEFAULT_YOLO_CONFIG.get("class_whitelist"),
+            "top_k": DEFAULT_YOLO_CONFIG.get("top_k"),
+            "add_center": bool(DEFAULT_YOLO_CONFIG.get("add_center", True)),
+        }
+        cfg["aruco"] = {
+            "aruco_dict": int(DEFAULT_ARUCO_CONFIG.get("aruco_dict")),
+            "marker_size": float(DEFAULT_ARUCO_CONFIG.get("marker_size", 0.04)),
+        }
+        return cfg
+
+    @staticmethod
+    def _to_bool(v, default=False):
+        if isinstance(v, bool):
+            return v
+        if v is None:
+            return bool(default)
+        s = str(v).strip().lower()
+        if s in ("1", "true", "yes", "y", "on"):
+            return True
+        if s in ("0", "false", "no", "n", "off"):
+            return False
+        return bool(default)
+
+    def _normalize_detector_config(self, detector_name: str, config):
+        name = str(detector_name or "").strip().lower()
+        base = dict(self.detector_default_configs.get(name, {}))
+        user_cfg = dict(config or {})
+
+        if name == "yolo":
+            if "model_path" in user_cfg and user_cfg["model_path"] is not None:
+                base["model_path"] = str(user_cfg["model_path"]).strip() or base["model_path"]
+            if "conf_threshold" in user_cfg and user_cfg["conf_threshold"] is not None:
+                base["conf_threshold"] = float(user_cfg["conf_threshold"])
+            if "class_whitelist" in user_cfg:
+                raw = user_cfg["class_whitelist"]
+                if raw is None or raw == "":
+                    base["class_whitelist"] = None
+                elif isinstance(raw, str):
+                    items = [x.strip() for x in raw.split(",")]
+                    items = [x for x in items if x]
+                    base["class_whitelist"] = items or None
+                elif isinstance(raw, (list, tuple)):
+                    items = [str(x).strip() for x in raw if str(x).strip()]
+                    base["class_whitelist"] = items or None
+                else:
+                    base["class_whitelist"] = None
+            if "top_k" in user_cfg:
+                raw_top_k = user_cfg["top_k"]
+                if raw_top_k is None or raw_top_k == "":
+                    base["top_k"] = None
+                else:
+                    top_k = int(raw_top_k)
+                    base["top_k"] = top_k if top_k > 0 else None
+            if "add_center" in user_cfg:
+                base["add_center"] = self._to_bool(user_cfg["add_center"], default=True)
+            return base
+
+        if name == "aruco":
+            if "aruco_dict" in user_cfg and user_cfg["aruco_dict"] is not None:
+                base["aruco_dict"] = int(user_cfg["aruco_dict"])
+            if "marker_size" in user_cfg and user_cfg["marker_size"] is not None:
+                base["marker_size"] = float(user_cfg["marker_size"])
+            return base
+
+        return base
+
+    @staticmethod
+    def _detector_cache_key(detector_name: str, normalized_config: dict):
+        name = str(detector_name or "").strip().lower()
+        cfg_text = json.dumps(normalized_config, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return f"{name}:{cfg_text}"
+
+    def _create_detector_with_config(self, detector_name: str, normalized_config: dict):
+        name = str(detector_name or "").strip().lower()
+        if name == "yolo":
+            return create_detector(
+                "yolo",
+                model_path=normalized_config.get("model_path"),
+                post_kwargs={
+                    "conf_threshold": float(normalized_config.get("conf_threshold", 0.6)),
+                    "class_whitelist": normalized_config.get("class_whitelist"),
+                    "top_k": normalized_config.get("top_k"),
+                    "add_center": bool(normalized_config.get("add_center", True)),
+                },
+            )
+        if name == "aruco":
+            return create_detector(
+                "aruco",
+                aruco_dict=int(normalized_config.get("aruco_dict")),
+                post_kwargs={"marker_size": float(normalized_config.get("marker_size", 0.04))},
+            )
+        return create_detector(name)
+
+    def _load_detector(self, detector_name: str, config=None):
+        name = str(detector_name or "").strip().lower()
+        if name not in self.supported_detectors:
+            supported = ", ".join(self.supported_detectors)
+            raise ValueError(f"unsupported detector '{name}', supported: {supported}")
+
+        normalized_config = self._normalize_detector_config(name, config)
+        cache_key = self._detector_cache_key(name, normalized_config)
+
+        with self.detector_lock:
+            existing = self.detector_cache.get(cache_key)
+            if existing is not None:
+                self.detector_active_key = cache_key
+                return cache_key, existing, True
+
+        detector = self._create_detector_with_config(name, normalized_config)
+        entry = {
+            "key": cache_key,
+            "name": name,
+            "config": normalized_config,
+            "detector": detector,
+            "created_ts": time.time(),
+        }
+        with self.detector_lock:
+            existing = self.detector_cache.get(cache_key)
+            if existing is None:
+                self.detector_cache[cache_key] = entry
+                self.log(f"detector loaded: {name} key={cache_key[:24]}...")
+                self.detector_active_key = cache_key
+                return cache_key, entry, False
+
+            self.detector_active_key = cache_key
+            return cache_key, existing, True
+
+    def _switch_active_detector(self, detector_key: str):
+        key = str(detector_key or "").strip()
+        with self.detector_lock:
+            entry = self.detector_cache.get(key)
+            if entry is None:
+                return None
+            self.detector_active_key = key
+            return entry
+
+    def _ensure_active_detector(self):
+        with self.detector_lock:
+            active_key = self.detector_active_key
+            if active_key is not None and active_key in self.detector_cache:
+                return active_key
+
+        default_name = "yolo" if "yolo" in self.supported_detectors else self.supported_detectors[0]
+        default_cfg = self.detector_default_configs.get(default_name, {})
+        key, _, _ = self._load_detector(default_name, default_cfg)
+        return key
+
+    def _list_loaded_detectors(self):
+        with self.detector_lock:
+            entries = list(self.detector_cache.values())
+            active_key = self.detector_active_key
+        entries.sort(key=lambda x: float(x.get("created_ts", 0.0)))
+        payload = []
+        for item in entries:
+            payload.append(
+                {
+                    "key": item["key"],
+                    "name": item["name"],
+                    "config": item["config"],
+                    "created_ts": float(item.get("created_ts", 0.0)),
+                    "active": item["key"] == active_key,
+                }
+            )
+        return payload
+
+    def _get_detector_entry(self, detector_key: str):
+        with self.detector_lock:
+            return self.detector_cache.get(detector_key)
+
+    def _run_detector_on_latest_frame(self, detector_key: str = None):
+        snap = self._snapshot_latest_head()
+        if snap is None:
+            raise RuntimeError("尚未收到相机帧")
+        frame_id, img_head = snap
+
+        if detector_key is None:
+            detector_key = self._ensure_active_detector()
+
+        entry = self._get_detector_entry(detector_key)
+        if entry is None:
+            raise RuntimeError("指定 detector 未加载，请先加载模型")
+
+        detector_name = entry["name"]
+        detector = entry["detector"]
+        run_kwargs = {}
+        if detector_name == "aruco":
+            run_kwargs["camera_intrinsic"] = self.controller.camera_intrinsic
+            run_kwargs["camera_dist_coeffs"] = self.controller.camera_distCoeffs
+
+        with self.detector_run_lock:
+            vis_frame, detections = detector.run(img_head, **run_kwargs)
+        ok, enc = cv2.imencode(
+            ".jpg",
+            vis_frame,
+            [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality],
+        )
+        if not ok:
+            raise RuntimeError("检测结果图像编码失败")
+
+        return {
+            "ok": True,
+            "frame_id": int(frame_id),
+            "detector": detector_name,
+            "detector_key": detector_key,
+            "detector_config": entry["config"],
+            "count": int(len(detections)),
+            "detections": detections,
+            "image_jpeg_b64": base64.b64encode(enc.tobytes()).decode("ascii"),
+            "ts_unix": time.time(),
+        }
 
     def _start_pointcloud_worker(self):
         if not self.pc_config.enabled:
@@ -416,6 +649,91 @@ class MMK2WebGUI:
                 err = self.pc_worker.get_latest_error() or "raw pointcloud not available"
                 return jsonify({"ok": False, "error": err}), 503
             return jsonify(payload)
+
+        @app.route("/api/detector/list")
+        def api_detector_list():
+            default_detector = "yolo" if "yolo" in self.supported_detectors else self.supported_detectors[0]
+            return jsonify(
+                {
+                    "ok": True,
+                    "detectors": list(self.supported_detectors),
+                    "default": default_detector,
+                    "defaults": self.detector_default_configs,
+                    "loaded": self._list_loaded_detectors(),
+                    "active_key": self.detector_active_key,
+                }
+            )
+
+        @app.route("/api/detector/load", methods=["POST"])
+        def api_detector_load():
+            data = request.get_json(silent=True) or {}
+            detector_name = str(data.get("name", "")).strip().lower()
+            config = data.get("config", {}) or {}
+            if not detector_name:
+                return jsonify({"ok": False, "error": "missing detector name"}), 400
+
+            if detector_name not in self.supported_detectors:
+                return (
+                    jsonify(
+                        {
+                            "ok": False,
+                            "error": f"unsupported detector '{detector_name}'",
+                            "supported": list(self.supported_detectors),
+                        }
+                    ),
+                    400,
+                )
+
+            try:
+                cache_key, entry, cache_hit = self._load_detector(detector_name, config=config)
+                return jsonify(
+                    {
+                        "ok": True,
+                        "detector": detector_name,
+                        "detector_key": cache_key,
+                        "config": entry["config"],
+                        "cache_hit": bool(cache_hit),
+                        "loaded": self._list_loaded_detectors(),
+                        "active_key": self.detector_active_key,
+                    }
+                )
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 500
+
+        @app.route("/api/detector/switch", methods=["POST"])
+        def api_detector_switch():
+            data = request.get_json(silent=True) or {}
+            detector_key = str(data.get("key", "")).strip()
+            if not detector_key:
+                return jsonify({"ok": False, "error": "missing detector key"}), 400
+
+            entry = self._switch_active_detector(detector_key)
+            if entry is None:
+                return jsonify({"ok": False, "error": "detector key not found"}), 404
+
+            return jsonify(
+                {
+                    "ok": True,
+                    "active_key": self.detector_active_key,
+                    "detector": entry["name"],
+                    "config": entry["config"],
+                    "loaded": self._list_loaded_detectors(),
+                }
+            )
+
+        @app.route("/api/detector/run")
+        def api_detector_run():
+            detector_key = str(request.args.get("key", "")).strip() or None
+            if detector_key is not None and self._get_detector_entry(detector_key) is None:
+                return jsonify({"ok": False, "error": "detector key not found"}), 404
+
+            try:
+                payload = self._run_detector_on_latest_frame(detector_key=detector_key)
+                return jsonify(payload)
+            except RuntimeError as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 500
 
     def run(self):
         self.log(f"Starting web server at http://{self.host}:{self.port}")
