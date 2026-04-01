@@ -413,13 +413,6 @@ class MMK2GUI:
             X = (original_x - cx) * Z / fx
             Y = (original_y - cy) * Z / fy
             target = {"X": X, "Y": Y, "Z": Z}
-            obj_base_position_with_fixed_mat = self.controller.convert_camera_to_base_with_fixed_mat(target)
-            self.controller.click_target_base_position_with_fixed_mat = {
-                "class": "click_point",
-                "X": round(obj_base_position_with_fixed_mat[0], 4),
-                "Y": round(obj_base_position_with_fixed_mat[1], 4),
-                "Z": round(obj_base_position_with_fixed_mat[2], 4),
-            }
 
             obj_base_pose = self.controller.convert_camera_to_base(target)
             self.controller.click_target_base_position = {
@@ -435,7 +428,6 @@ class MMK2GUI:
                 self.arm_type_button.set("right_arm")
             print(f"[Click] image point (X, Y, Z): {target}")
             print(f"[Click] base point (X,Y,Z): {obj_base_pose}")
-            print(f"[Click] FIXED MAT base point (X,Y,Z): {obj_base_position_with_fixed_mat}")
             print(f"[Click] selected arm: {self.arm_type}")
 
     def _move_ready_pose(self):
