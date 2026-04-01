@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MMK2 Web Control</title>
+  <style>
+    :root {
+      --bg: #0b1118;
+      --panel: #121a24;
+      --card: #182331;
+      --text: #e8eff8;
+      --muted: #8fa3bb;
+      --accent: #15c39a;
+      --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 20% 10%, #1a2738 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .wrap {
+      display: grid;
+      grid-template-columns: minmax(320px, 2fr) minmax(360px, 1fr);
+      gap: 14px;
+      padding: 14px;
+      min-height: 100vh;
+    }
+    .panel {
+      background: linear-gradient(180deg, #1a2635 0%, var(--panel) 100%);
+      border: 1px solid #26374d;
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+    .video-box {
+      position: relative;
+      overflow: hidden;
+      border-radius: 10px;
+      border: 1px solid #304660;
+      background: #0a0f15;
+    }
+    #stream {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+      user-select: none;
+    }
+    .hint {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid #2f435d;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .card h4 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #c6d8ec;
+    }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row + .row { margin-top: 8px; }
+    input[type="number"], input[type="text"] {
+      width: 90px;
+      background: #0f1722;
+      color: var(--text);
+      border: 1px solid #375172;
+      border-radius: 7px;
+      padding: 6px 7px;
+    }
+    input[type="range"] { width: 170px; }
+    button {
+      background: #223449;
+      color: var(--text);
+      border: 1px solid #3c5675;
+      border-radius: 8px;
+      padding: 7px 10px;
+      cursor: pointer;
+      transition: 120ms ease;
+    }
+    button:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .primary { background: #1a4b43; border-color: #1f7f6d; }
+    .warn { background: #5d2525; border-color: #8f4444; }
+    .chip {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #112030;
+      border: 1px solid #355070;
+      font-size: 12px;
+      color: #b8d0ea;
+    }
+    .conn-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+      background: #6f7e90;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15) inset;
+    }
+    .online { background: #18d37f; }
+    .offline { background: #7f8b99; }
+    .warn { background: #f0b429; }
+    .error { background: #ff6b6b; }
+    #status { color: #9bd9ff; font-size: 13px; }
+    #jsError {
+      display: none;
+      margin-top: 8px;
+      padding: 8px;
+      background: #311719;
+      border: 1px solid #7f2f36;
+      color: #ffbec5;
+      border-radius: 8px;
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #logs {
+      width: 100%;
+      height: 220px;
+      resize: vertical;
+      background: #0c131d;
+      color: #9fc4e8;
+      border: 1px solid #2f4562;
+      border-radius: 8px;
+      padding: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 12px;
+    }
+    .base-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    @media (max-width: 1100px) {
+      .wrap { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="panel">
+      <div class="video-box">
+        <img id="stream" src="/stream.mjpeg" alt="MMK2 Camera Stream" />
+      </div>
+      <div class="hint">点击图像选取抓取点（会自动根据Y选择左右臂）。</div>
+      <div class="row" style="margin-top:8px;">
+        <span class="chip" id="clickInfo">未点击目标</span>
+        <span class="chip" id="armInfo">Arm: left_arm</span>
+        <span id="status">就绪</span>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <span class="chip"><span id="connStream" class="conn-dot offline"></span>Stream</span>
+        <span class="chip"><span id="connApi" class="conn-dot offline"></span>API</span>
+        <span class="chip"><span id="connJs" class="conn-dot offline"></span>JS</span>
+        <span class="chip"><a href="/pages/labs" style="color:#b8d0ea; text-decoration:none;">Labs</a></span>
+      </div>
+      <div id="jsError"></div>
+    </section>
+
+    <section class="panel">
+      <div class="grid">
+        <div class="card">
+          <h4>基础参数</h4>
+          <div class="row">
+            <label><input type="radio" name="arm" value="left_arm" checked> Left</label>
+            <label><input type="radio" name="arm" value="right_arm"> Right</label>
+          </div>
+          <div class="row">
+            <label>Gripper</label>
+            <input id="gripper" type="range" min="0" max="55" value="30" />
+            <span id="gripperVal">30</span>
+          </div>
+          <div class="row">
+            <label>X</label><input id="anglex" type="number" step="0.1" value="0" />
+            <label>Y</label><input id="angley" type="number" step="0.1" value="90" />
+            <label>Z</label><input id="anglez" type="number" step="0.1" value="0" />
+          </div>
+          <div class="row">
+            <label>Ready</label><input id="ready" type="number" step="0.01" value="0.10" />
+            <label>Rush</label><input id="rush" type="number" step="0.01" value="0.13" />
+          </div>
+          <div class="row">
+            <label>Spine Shift</label><input id="spine" type="number" step="0.01" value="0.00" />
+          </div>
+        </div>
+
+        <div class="card">
+          <h4>点击流程</h4>
+          <div class="row">
+            <button class="primary" onclick="act('click_grasp')">Click Grasp</button>
+            <button onclick="act('click_move')">Move</button>
+            <button onclick="act('place')">Place</button>
+          </div>
+          <div class="row">
+            <button onclick="act('move_ready')">Ready</button>
+            <button onclick="act('move_rush')">Rush</button>
+            <button onclick="act('grasp')">Grasp</button>
+          </div>
+          <div class="row">
+            <button onclick="act('set_spine')">Set Spine</button>
+            <button onclick="act('open_door')">Open Door</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h4>头部与姿态</h4>
+          <div class="row">
+            <button onclick="act('head_reset')">Head Reset</button>
+            <button onclick="act('head_45')">45°</button>
+            <button onclick="act('head_25')">25°</button>
+            <button onclick="act('head_0')">0°</button>
+          </div>
+          <div class="row">
+            <button onclick="act('pour_low')">Pour Low</button>
+            <button onclick="act('pour_high')">Pour High</button>
+            <button onclick="act('pour_rotate')">Pour Rotate</button>
+          </div>
+          <div class="row">
+            <button onclick="act('move_arm_up')">Up</button>
+            <button onclick="act('move_arm_down')">Down</button>
+            <button onclick="act('move_arm_left')">Left</button>
+            <button onclick="act('move_arm_right')">Right</button>
+            <button onclick="act('move_arm_forward')">Forward</button>
+            <button onclick="act('move_arm_backward')">Backward</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h4>复位与底盘</h4>
+          <div class="row">
+            <button onclick="act('down_all')">Down All</button>
+            <button onclick="act('reset_arms')">Reset Arms</button>
+            <button onclick="act('back_left')">Back Left</button>
+            <button onclick="act('back_right')">Back Right</button>
+            <button onclick="act('reset_spine')">Reset Spine</button>
+            <button class="warn" onclick="act('throw')">Throw</button>
+          </div>
+          <div class="base-grid" style="margin-top:8px;">
+            <button onclick="act('base_f_500')">F 0.5s</button>
+            <button onclick="act('base_f_1000')">F 1s</button>
+            <button onclick="act('base_f_2000')">F 2s</button>
+            <button onclick="act('base_b_500')">B 0.5s</button>
+            <button onclick="act('base_b_1000')">B 1s</button>
+            <button onclick="act('base_b_2000')">B 2s</button>
+            <button onclick="act('base_l_200')">L 0.2s</button>
+            <button onclick="act('base_l_500')">L 0.5s</button>
+            <button onclick="act('base_l_1000')">L 1s</button>
+            <button onclick="act('base_r_200')">R 0.2s</button>
+            <button onclick="act('base_r_500')">R 0.5s</button>
+            <button onclick="act('base_r_1000')">R 1s</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:10px;">
+        <h4>日志</h4>
+        <textarea id="logs" readonly></textarea>
+      </div>
+    </section>
+  </div>
+
+<script>
+var $ = function(id) { return document.getElementById(id); };
+var stream = $("stream");
+var statusEl = $("status");
+var connStreamEl = $("connStream");
+var connApiEl = $("connApi");
+var connJsEl = $("connJs");
+var jsErrorEl = $("jsError");
+
+var lastApiOkTs = 0;
+var lastStreamOkTs = 0;
+
+function setConn(el, state) {
+  if (!el) return;
+  el.classList.remove("online", "offline", "warn", "error");
+  el.classList.add(state);
+}
+
+function setStatus(msg, isErr) {
+  if (typeof isErr === "undefined") isErr = false;
+  statusEl.textContent = msg;
+  statusEl.style.color = isErr ? "#ff9e9e" : "#9bd9ff";
+}
+
+function reportJsError(msg) {
+  setConn(connJsEl, "error");
+  if (jsErrorEl) {
+    jsErrorEl.style.display = "block";
+    jsErrorEl.textContent = "[JS Error] " + msg;
+  }
+  setStatus("前端错误: " + msg, true);
+}
+
+window.onerror = function(message) {
+  reportJsError(message || "unknown error");
+};
+if (window.addEventListener) {
+  window.addEventListener("unhandledrejection", function(e) {
+    var reason = (e && e.reason && e.reason.message) ? e.reason.message : String(e.reason);
+    reportJsError(reason);
+  });
+}
+
+setConn(connJsEl, "online");
+
+if (stream && stream.addEventListener) {
+  stream.addEventListener("error", function() {
+    setConn(connStreamEl, "error");
+    setStatus("视频流异常", true);
+  });
+
+  stream.addEventListener("click", function(e) {
+    var rect = stream.getBoundingClientRect();
+    var nx = (e.clientX - rect.left) / rect.width;
+    var ny = (e.clientY - rect.top) / rect.height;
+
+    fetchJSON(
+      "/api/click",
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({nx: nx, ny: ny})
+      },
+      3000,
+      function(r, data) {
+        if (!r.ok || !data.ok) {
+          setStatus("点击失败: " + (data.error || "请求失败"), true);
+          return;
+        }
+        setStatus("点击目标已更新");
+      },
+      function(err) {
+        setStatus("点击失败: " + err, true);
+      }
+    );
+  });
+}
+
+if ($("gripper") && $("gripper").addEventListener) {
+  $("gripper").addEventListener("input", function() {
+    $("gripperVal").textContent = $("gripper").value;
+  });
+}
+
+function getArmType() {
+  var v = document.querySelector('input[name="arm"]:checked');
+  return v ? v.value : "left_arm";
+}
+
+function controls() {
+  return {
+    arm_type: getArmType(),
+    gripper_value: Number($("gripper").value),
+    angle_x: Number($("anglex").value),
+    angle_y: Number($("angley").value),
+    angle_z: Number($("anglez").value),
+    ready_distance: Number($("ready").value),
+    rush_distance: Number($("rush").value),
+    delta_spine: Number($("spine").value)
+  };
+}
+
+function mergeObj(a, b) {
+  var out = {};
+  var k;
+  for (k in a) out[k] = a[k];
+  for (k in b) out[k] = b[k];
+  return out;
+}
+
+function fetchJSON(url, options, timeoutMs, onDone, onErr) {
+  if (!options) options = {};
+  if (!timeoutMs) timeoutMs = 3000;
+
+  if (typeof fetch === "function") {
+    var supportAbort = (typeof AbortController !== "undefined");
+    var controller = supportAbort ? new AbortController() : null;
+    var timer = supportAbort ? setTimeout(function() { controller.abort(); }, timeoutMs) : null;
+    var reqOpt = supportAbort ? mergeObj(options, {signal: controller.signal}) : options;
+
+    fetch(url, reqOpt).then(function(r) {
+      r.json().catch(function() { return {}; }).then(function(data) {
+        if (r.ok && data.ok !== false) {
+          lastApiOkTs = Date.now();
+          setConn(connApiEl, "online");
+        } else {
+          setConn(connApiEl, "warn");
+        }
+        onDone(r, data);
+      });
+    }).catch(function(e) {
+      setConn(connApiEl, "error");
+      if (onErr) onErr(String(e));
+    }).finally(function() {
+      if (timer) clearTimeout(timer);
+    });
+    return;
+  }
+
+  // fallback for old browsers without fetch
+  var xhr = new XMLHttpRequest();
+  xhr.open(options.method || "GET", url, true);
+  if (options.headers) {
+    for (var hk in options.headers) {
+      xhr.setRequestHeader(hk, options.headers[hk]);
+    }
+  }
+  xhr.timeout = timeoutMs;
+  xhr.onreadystatechange = function() {
+    if (xhr.readyState !== 4) return;
+    var data = {};
+    try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
+    var r = { ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status };
+    if (r.ok && data.ok !== false) {
+      lastApiOkTs = Date.now();
+      setConn(connApiEl, "online");
+    } else {
+      setConn(connApiEl, "warn");
+    }
+    onDone(r, data);
+  };
+  xhr.onerror = function() {
+    setConn(connApiEl, "error");
+    if (onErr) onErr("network error");
+  };
+  xhr.ontimeout = function() {
+    setConn(connApiEl, "error");
+    if (onErr) onErr("timeout");
+  };
+  xhr.send(options.body || null);
+}
+
+function act(action) {
+  var body = {
+    action: action,
+    params: controls()
+  };
+  fetchJSON(
+    "/api/action",
+    {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    },
+    5000,
+    function(r, data) {
+      if (!r.ok || !data.ok) {
+        setStatus("动作失败: " + (data.error || "请求失败"), true);
+        return;
+      }
+      setStatus("已提交: " + action);
+    },
+    function(err) {
+      setStatus("动作失败: " + err, true);
+    }
+  );
+}
+
+function pollState() {
+  fetchJSON(
+    "/api/state",
+    {},
+    2500,
+    function(r, data) {
+      if (!r.ok || !data.ok) return;
+
+      if (data.arm_type === "left_arm") {
+        document.querySelector('input[name="arm"][value="left_arm"]').checked = true;
+      } else {
+        document.querySelector('input[name="arm"][value="right_arm"]').checked = true;
+      }
+      $("armInfo").textContent = "Arm: " + data.arm_type;
+
+      if (data.click_target_base_position) {
+        var p = data.click_target_base_position;
+        $("clickInfo").textContent =
+          "Click Base: X=" + Number(p.X).toFixed(3) +
+          " Y=" + Number(p.Y).toFixed(3) +
+          " Z=" + Number(p.Z).toFixed(3);
+      } else {
+        $("clickInfo").textContent = "未点击目标";
+      }
+    },
+    function() {
+      setConn(connApiEl, "error");
+    }
+  );
+}
+
+function pollLogs() {
+  fetchJSON(
+    "/api/logs",
+    {},
+    2500,
+    function(r, data) {
+      if (!r.ok || !data.ok) return;
+      $("logs").value = (data.logs || []).join("\\n");
+      $("logs").scrollTop = $("logs").scrollHeight;
+    },
+    function() {
+      setConn(connApiEl, "error");
+    }
+  );
+}
+
+function pollStreamHealth() {
+  if (stream && stream.naturalWidth > 0) {
+    lastStreamOkTs = Date.now();
+    setConn(connStreamEl, "online");
+    return;
+  }
+  if (lastStreamOkTs === 0) {
+    setConn(connStreamEl, "offline");
+    return;
+  }
+  if (Date.now() - lastStreamOkTs > 5000) {
+    setConn(connStreamEl, "warn");
+  }
+}
+
+function pollConnHealth() {
+  var now = Date.now();
+  if (lastApiOkTs > 0 && now - lastApiOkTs > 4000) {
+    setConn(connApiEl, "warn");
+  }
+  if (lastApiOkTs === 0) {
+    setConn(connApiEl, "offline");
+  }
+}
+
+setInterval(pollState, 800);
+setInterval(pollLogs, 900);
+setInterval(pollStreamHealth, 600);
+setInterval(pollConnHealth, 1000);
+pollState();
+pollLogs();
+pollStreamHealth();
+</script>
+</body>
+</html>

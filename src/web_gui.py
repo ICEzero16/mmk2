@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import argparse
+import os
 import threading
 import time
 from collections import deque
@@ -10,370 +11,11 @@ from datetime import datetime
 
 import cv2
 import numpy as np
-from flask import Flask, Response, jsonify, request, render_template_string
+from flask import Flask, Response, abort, jsonify, request, render_template
 
-HTML_PAGE = """
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MMK2 Web Control</title>
-  <style>
-    :root {
-      --bg: #0b1118;
-      --panel: #121a24;
-      --card: #182331;
-      --text: #e8eff8;
-      --muted: #8fa3bb;
-      --accent: #15c39a;
-      --danger: #ff6b6b;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: radial-gradient(circle at 20% 10%, #1a2738 0%, var(--bg) 55%);
-      color: var(--text);
-      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    }
-    .wrap {
-      display: grid;
-      grid-template-columns: minmax(320px, 2fr) minmax(360px, 1fr);
-      gap: 14px;
-      padding: 14px;
-      min-height: 100vh;
-    }
-    .panel {
-      background: linear-gradient(180deg, #1a2635 0%, var(--panel) 100%);
-      border: 1px solid #26374d;
-      border-radius: 12px;
-      padding: 12px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-    }
-    .video-box {
-      position: relative;
-      overflow: hidden;
-      border-radius: 10px;
-      border: 1px solid #304660;
-      background: #0a0f15;
-    }
-    #stream {
-      display: block;
-      width: 100%;
-      height: auto;
-      cursor: crosshair;
-      user-select: none;
-    }
-    .hint {
-      margin-top: 8px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid #2f435d;
-      border-radius: 10px;
-      padding: 10px;
-    }
-    .card h4 {
-      margin: 0 0 8px;
-      font-size: 14px;
-      color: #c6d8ec;
-    }
-    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .row + .row { margin-top: 8px; }
-    input[type="number"], input[type="text"] {
-      width: 90px;
-      background: #0f1722;
-      color: var(--text);
-      border: 1px solid #375172;
-      border-radius: 7px;
-      padding: 6px 7px;
-    }
-    input[type="range"] { width: 170px; }
-    button {
-      background: #223449;
-      color: var(--text);
-      border: 1px solid #3c5675;
-      border-radius: 8px;
-      padding: 7px 10px;
-      cursor: pointer;
-      transition: 120ms ease;
-    }
-    button:hover { border-color: var(--accent); transform: translateY(-1px); }
-    .primary { background: #1a4b43; border-color: #1f7f6d; }
-    .warn { background: #5d2525; border-color: #8f4444; }
-    .chip {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: #112030;
-      border: 1px solid #355070;
-      font-size: 12px;
-      color: #b8d0ea;
-    }
-    #status { color: #9bd9ff; font-size: 13px; }
-    #logs {
-      width: 100%;
-      height: 220px;
-      resize: vertical;
-      background: #0c131d;
-      color: #9fc4e8;
-      border: 1px solid #2f4562;
-      border-radius: 8px;
-      padding: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-      font-size: 12px;
-    }
-    .base-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 6px;
-    }
-    @media (max-width: 1100px) {
-      .wrap { grid-template-columns: 1fr; }
-    }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <section class="panel">
-      <div class="video-box">
-        <img id="stream" src="/stream.mjpeg" alt="MMK2 Camera Stream" />
-      </div>
-      <div class="hint">点击图像选取抓取点（会自动根据Y选择左右臂）。</div>
-      <div class="row" style="margin-top:8px;">
-        <span class="chip" id="clickInfo">未点击目标</span>
-        <span class="chip" id="armInfo">Arm: left_arm</span>
-        <span id="status">就绪</span>
-      </div>
-    </section>
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE_DIR = os.path.join(BASE_DIR, "web_gui_pages", "templates")
 
-    <section class="panel">
-      <div class="grid">
-        <div class="card">
-          <h4>基础参数</h4>
-          <div class="row">
-            <label><input type="radio" name="arm" value="left_arm" checked> Left</label>
-            <label><input type="radio" name="arm" value="right_arm"> Right</label>
-          </div>
-          <div class="row">
-            <label>Gripper</label>
-            <input id="gripper" type="range" min="0" max="55" value="30" />
-            <span id="gripperVal">30</span>
-          </div>
-          <div class="row">
-            <label>X</label><input id="anglex" type="number" step="0.1" value="0" />
-            <label>Y</label><input id="angley" type="number" step="0.1" value="90" />
-            <label>Z</label><input id="anglez" type="number" step="0.1" value="0" />
-          </div>
-          <div class="row">
-            <label>Ready</label><input id="ready" type="number" step="0.01" value="0.10" />
-            <label>Rush</label><input id="rush" type="number" step="0.01" value="0.13" />
-          </div>
-          <div class="row">
-            <label>Spine Shift</label><input id="spine" type="number" step="0.01" value="0.00" />
-          </div>
-        </div>
-
-        <div class="card">
-          <h4>点击流程</h4>
-          <div class="row">
-            <button class="primary" onclick="act('click_grasp')">Click Grasp</button>
-            <button onclick="act('click_move')">Move</button>
-            <button onclick="act('place')">Place</button>
-          </div>
-          <div class="row">
-            <button onclick="act('move_ready')">Ready</button>
-            <button onclick="act('move_rush')">Rush</button>
-            <button onclick="act('grasp')">Grasp</button>
-          </div>
-          <div class="row">
-            <button onclick="act('set_spine')">Set Spine</button>
-            <button onclick="act('open_door')">Open Door</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h4>头部与姿态</h4>
-          <div class="row">
-            <button onclick="act('head_reset')">Head Reset</button>
-            <button onclick="act('head_45')">45°</button>
-            <button onclick="act('head_25')">25°</button>
-            <button onclick="act('head_0')">0°</button>
-          </div>
-          <div class="row">
-            <button onclick="act('pour_low')">Pour Low</button>
-            <button onclick="act('pour_high')">Pour High</button>
-            <button onclick="act('pour_rotate')">Pour Rotate</button>
-          </div>
-          <div class="row">
-            <button onclick="act('move_arm_up')">Up</button>
-            <button onclick="act('move_arm_down')">Down</button>
-            <button onclick="act('move_arm_left')">Left</button>
-            <button onclick="act('move_arm_right')">Right</button>
-            <button onclick="act('move_arm_forward')">Forward</button>
-            <button onclick="act('move_arm_backward')">Backward</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h4>复位与底盘</h4>
-          <div class="row">
-            <button onclick="act('down_all')">Down All</button>
-            <button onclick="act('reset_arms')">Reset Arms</button>
-            <button onclick="act('back_left')">Back Left</button>
-            <button onclick="act('back_right')">Back Right</button>
-            <button onclick="act('reset_spine')">Reset Spine</button>
-            <button class="warn" onclick="act('throw')">Throw</button>
-          </div>
-          <div class="base-grid" style="margin-top:8px;">
-            <button onclick="act('base_f_500')">F 0.5s</button>
-            <button onclick="act('base_f_1000')">F 1s</button>
-            <button onclick="act('base_f_2000')">F 2s</button>
-            <button onclick="act('base_b_500')">B 0.5s</button>
-            <button onclick="act('base_b_1000')">B 1s</button>
-            <button onclick="act('base_b_2000')">B 2s</button>
-            <button onclick="act('base_l_200')">L 0.2s</button>
-            <button onclick="act('base_l_500')">L 0.5s</button>
-            <button onclick="act('base_l_1000')">L 1s</button>
-            <button onclick="act('base_r_200')">R 0.2s</button>
-            <button onclick="act('base_r_500')">R 0.5s</button>
-            <button onclick="act('base_r_1000')">R 1s</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-top:10px;">
-        <h4>日志</h4>
-        <textarea id="logs" readonly></textarea>
-      </div>
-    </section>
-  </div>
-
-<script>
-const $ = (id) => document.getElementById(id);
-const stream = $("stream");
-const statusEl = $("status");
-
-$("gripper").addEventListener("input", () => {
-  $("gripperVal").textContent = $("gripper").value;
-});
-
-function getArmType() {
-  const v = document.querySelector('input[name="arm"]:checked');
-  return v ? v.value : "left_arm";
-}
-
-function controls() {
-  return {
-    arm_type: getArmType(),
-    gripper_value: Number($("gripper").value),
-    angle_x: Number($("anglex").value),
-    angle_y: Number($("angley").value),
-    angle_z: Number($("anglez").value),
-    ready_distance: Number($("ready").value),
-    rush_distance: Number($("rush").value),
-    delta_spine: Number($("spine").value),
-  };
-}
-
-function setStatus(msg, isErr=false) {
-  statusEl.textContent = msg;
-  statusEl.style.color = isErr ? "#ff9e9e" : "#9bd9ff";
-}
-
-async function act(action) {
-  const body = {
-    action,
-    params: controls(),
-  };
-  try {
-    const r = await fetch("/api/action", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (!r.ok || !data.ok) {
-      throw new Error(data.error || "请求失败");
-    }
-    setStatus(`已提交: ${action}`);
-  } catch (e) {
-    setStatus(`动作失败: ${e.message}`, true);
-  }
-}
-
-stream.addEventListener("click", async (e) => {
-  const rect = stream.getBoundingClientRect();
-  const nx = (e.clientX - rect.left) / rect.width;
-  const ny = (e.clientY - rect.top) / rect.height;
-
-  try {
-    const r = await fetch("/api/click", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({nx, ny}),
-    });
-    const data = await r.json();
-    if (!r.ok || !data.ok) {
-      throw new Error(data.error || "点击失败");
-    }
-    setStatus("点击目标已更新");
-  } catch (e) {
-    setStatus(`点击失败: ${e.message}`, true);
-  }
-});
-
-async function pollState() {
-  try {
-    const r = await fetch("/api/state");
-    const data = await r.json();
-    if (!r.ok || !data.ok) return;
-
-    if (data.arm_type === "left_arm") {
-      document.querySelector('input[name="arm"][value="left_arm"]').checked = true;
-    } else {
-      document.querySelector('input[name="arm"][value="right_arm"]').checked = true;
-    }
-    $("armInfo").textContent = `Arm: ${data.arm_type}`;
-
-    if (data.click_target_base_position) {
-      const p = data.click_target_base_position;
-      $("clickInfo").textContent = `Click Base: X=${p.X.toFixed(3)} Y=${p.Y.toFixed(3)} Z=${p.Z.toFixed(3)}`;
-    } else {
-      $("clickInfo").textContent = "未点击目标";
-    }
-  } catch (e) {
-    // ignore transient errors
-  }
-}
-
-async function pollLogs() {
-  try {
-    const r = await fetch("/api/logs");
-    const data = await r.json();
-    if (!r.ok || !data.ok) return;
-    $("logs").value = data.logs.join("\n");
-    $("logs").scrollTop = $("logs").scrollHeight;
-  } catch (e) {
-    // ignore transient errors
-  }
-}
-
-setInterval(pollState, 800);
-setInterval(pollLogs, 900);
-pollState();
-pollLogs();
-</script>
-</body>
-</html>
-"""
 
 
 class MMK2WebGUI:
@@ -411,7 +53,7 @@ class MMK2WebGUI:
         self.action_executor = ThreadPoolExecutor(max_workers=1)
         self.stop_event = threading.Event()
 
-        self.app = Flask(__name__)
+        self.app = Flask(__name__, template_folder=TEMPLATE_DIR)
         self._setup_routes()
 
         self.capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
@@ -655,7 +297,15 @@ class MMK2WebGUI:
 
         @app.route("/")
         def index():
-            return render_template_string(HTML_PAGE)
+            return render_template("index.html")
+
+        @app.route("/pages/<page_name>")
+        def render_page(page_name):
+            # Keep template loading local to TEMPLATE_DIR and avoid path traversal.
+            if "/" in page_name or "\\" in page_name or ".." in page_name:
+                abort(400)
+            template_name = page_name if page_name.endswith(".html") else f"{page_name}.html"
+            return render_template(template_name)
 
         @app.route("/stream.mjpeg")
         def stream_mjpeg():
