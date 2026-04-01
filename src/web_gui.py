@@ -228,7 +228,12 @@ class MMK2WebGUI:
         if not self.pc_config.enabled:
             self.log("PointCloud worker disabled by MMK2_PC_ENABLE=0")
             return
-
+        if self.pc_config.enforce_base_origin and self.pc_config.target_frame != "base_link":
+            self.log(
+                f"PointCloud target_frame override: {self.pc_config.target_frame} -> base_link "
+                "(MMK2_PC_ENFORCE_BASE_ORIGIN=1)"
+            )
+            self.pc_config.target_frame = "base_link"
         self.pc_worker = PointCloudWorker(
             frame_provider=self._snapshot_latest_rgbd,
             camera_intrinsic=self.controller.camera_intrinsic,

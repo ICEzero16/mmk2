@@ -10,6 +10,10 @@
       --text: #e8eff8;
       --panel: #121a24;
       --card: #182331;
+      --tab-h: 48px;
+    }
+    html, body {
+      height: 100%;
     }
     * { box-sizing: border-box; }
     body {
@@ -23,10 +27,14 @@
     .top-tabs {
       display: flex;
       gap: 8px;
-      padding: 10px 14px;
+      height: var(--tab-h);
+      align-items: center;
+      padding: 0 14px;
       border-bottom: 1px solid #2a3d56;
       background: rgba(8, 14, 20, 0.9);
       backdrop-filter: blur(4px);
+      box-sizing: border-box;
+      flex-shrink: 0;
     }
     .top-tab {
       display: inline-block;
@@ -44,15 +52,16 @@
       background: #184e44;
     }
     .wrap {
-      padding: 14px;
-      height: calc(100vh - 48px);
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 12px;
-      max-width: 1600px;
-      margin: 0 auto;
-      align-content: start;
-      overflow-y: auto;
+      position: fixed;
+      top: var(--tab-h);
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 12px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
     }
     .panel {
       background: linear-gradient(180deg, #1a2635 0%, var(--panel) 100%);
@@ -60,33 +69,184 @@
       border-radius: 12px;
       padding: 10px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+      height: auto;
+      min-height: fit-content;
+      display: grid;
+      grid-template-rows: auto auto auto auto auto;
+      gap: 8px;
     }
     .panel h4 {
-      margin: 0 0 8px;
+      margin: 0;
       font-size: 14px;
       color: #c6d8ec;
     }
     .view-box {
-      width: 100%;
-      height: 420px;
-      max-height: calc(100vh - 250px);
+      width: 1920px;
+      height: 1080px;
+      position: relative;
       border: 1px solid #304660;
       border-radius: 10px;
       overflow: hidden;
       background: #0a0f15;
     }
     #pcdView {
+      position: absolute;
+      inset: 0;
+      display: block;
+    }
+    #centerCross {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 18px;
+      height: 18px;
+      margin-left: -9px;
+      margin-top: -9px;
+      pointer-events: none;
+      opacity: 0.75;
+      z-index: 2;
+    }
+    #centerCross::before,
+    #centerCross::after {
+      content: "";
+      position: absolute;
+      background: #9bd9ff;
+    }
+    #centerCross::before {
+      left: 8px;
+      top: 0;
+      width: 2px;
+      height: 18px;
+    }
+    #centerCross::after {
+      left: 0;
+      top: 8px;
+      width: 18px;
+      height: 2px;
+    }
+    .rgb-overlay {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 360px;
+      min-width: 220px;
+      max-width: calc(100% - 20px);
+      border: 1px solid #3a5678;
+      border-radius: 10px;
+      background: rgba(11, 18, 27, 0.86);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      z-index: 6;
+      backdrop-filter: blur(3px);
+      display: flex;
+      flex-direction: column;
+    }
+    .rgb-overlay-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-bottom: 1px solid #2e435f;
+      font-size: 13px;
+      color: #cde2f7;
+      cursor: move;
+      user-select: none;
+    }
+    .rgb-overlay-toggle {
+      background: #223449;
+      color: var(--text);
+      border: 1px solid #3c5675;
+      border-radius: 6px;
+      padding: 4px 8px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .rgb-overlay-body {
+      padding: 8px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .rgb-overlay-body img {
       width: 100%;
       height: 100%;
       display: block;
+      border-radius: 8px;
+      border: 1px solid #334b67;
+      background: #0a0f15;
+      object-fit: contain;
+    }
+    .rgb-overlay.collapsed .rgb-overlay-body {
+      display: none;
+    }
+    .rgb-overlay.collapsed .rgb-overlay-head {
+      border-bottom: none;
+    }
+    .rgb-resize-handle {
+      position: absolute;
+      z-index: 8;
+    }
+    .rgb-resize-handle.h-n {
+      top: -4px;
+      left: 10px;
+      right: 10px;
+      height: 8px;
+      cursor: n-resize;
+    }
+    .rgb-resize-handle.h-s {
+      bottom: -4px;
+      left: 10px;
+      right: 10px;
+      height: 8px;
+      cursor: s-resize;
+    }
+    .rgb-resize-handle.h-e {
+      right: -4px;
+      top: 10px;
+      bottom: 10px;
+      width: 8px;
+      cursor: e-resize;
+    }
+    .rgb-resize-handle.h-w {
+      left: -4px;
+      top: 10px;
+      bottom: 10px;
+      width: 8px;
+      cursor: w-resize;
+    }
+    .rgb-resize-handle.h-ne {
+      right: -4px;
+      top: -4px;
+      width: 12px;
+      height: 12px;
+      cursor: ne-resize;
+    }
+    .rgb-resize-handle.h-nw {
+      left: -4px;
+      top: -4px;
+      width: 12px;
+      height: 12px;
+      cursor: nw-resize;
+    }
+    .rgb-resize-handle.h-se {
+      right: -4px;
+      bottom: -4px;
+      width: 12px;
+      height: 12px;
+      cursor: se-resize;
+    }
+    .rgb-resize-handle.h-sw {
+      left: -4px;
+      bottom: -4px;
+      width: 12px;
+      height: 12px;
+      cursor: sw-resize;
     }
     .hint {
-      margin-top: 8px;
+      margin-top: 0;
       color: #8fa3bb;
       font-size: 13px;
     }
     .status-row {
-      margin-top: 8px;
+      margin-top: 0;
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
@@ -105,11 +265,41 @@
       color: #9bd9ff;
       font-size: 13px;
     }
-    @media (max-width: 1100px) {
-      .view-box {
-        height: 320px;
-        max-height: calc(100vh - 220px);
-      }
+    .control-box {
+      display: grid;
+      gap: 8px;
+      padding: 8px;
+      border: 1px solid #2f435d;
+      border-radius: 10px;
+      background: #162230;
+    }
+    .ctrl-btn {
+      justify-self: start;
+      background: #223449;
+      color: var(--text);
+      border: 1px solid #3c5675;
+      border-radius: 8px;
+      padding: 7px 12px;
+      cursor: pointer;
+    }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 70px minmax(180px, 1fr) 70px;
+      gap: 8px;
+      align-items: center;
+    }
+    .slider-row label {
+      color: #c6d8ec;
+      font-size: 13px;
+    }
+    .slider-row input[type="range"] {
+      width: 100%;
+    }
+    .slider-row .val {
+      text-align: right;
+      color: #9bd9ff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
     }
   </style>
 </head>
@@ -120,22 +310,70 @@
     <a class="top-tab" href="/pages/labs">Labs</a>
   </nav>
 
-  <div class="wrap">
+  <main class="wrap">
     <section class="panel">
       <h4>PointCloud</h4>
       <div class="view-box">
         <div id="pcdView"></div>
+        <div id="centerCross" title="画面中心"></div>
       </div>
       <div class="status-row">
         <span class="chip" id="pcFrame">frame: -</span>
         <span class="chip" id="pcCount">points: 0</span>
         <span class="chip" id="pcCoord">target: base_link</span>
+        <span class="chip" id="pcOrigin">origin: base_link(0,0,0)</span>
         <span id="pcStatus">等待点云数据...</span>
       </div>
-      <div class="hint">本页仅展示点云窗口。</div>
+      <div class="control-box">
+        <button id="toggleCloudBtn" class="ctrl-btn">隐藏点云</button>
+        <div class="slider-row">
+          <label for="yawSlider">旋转</label>
+          <input id="yawSlider" type="range" min="-180" max="180" step="1" value="0" />
+          <span class="val" id="yawVal">0°</span>
+        </div>
+        <div class="slider-row">
+          <label for="fbSlider">前后</label>
+          <input id="fbSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
+          <span class="val" id="fbVal">0.00m</span>
+        </div>
+        <div class="slider-row">
+          <label for="lrSlider">左右</label>
+          <input id="lrSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
+          <span class="val" id="lrVal">0.00m</span>
+        </div>
+        <div class="slider-row">
+          <label for="udSlider">上下</label>
+          <input id="udSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
+          <span class="val" id="udVal">0.00m</span>
+        </div>
+        <div class="slider-row">
+          <label for="zoomSlider">缩放</label>
+          <input id="zoomSlider" type="range" min="0.50" max="3.00" step="0.01" value="1.00" />
+          <span class="val" id="zoomVal">1.00x</span>
+        </div>
+      </div>
+      <div class="hint">操作说明: 鼠标左键旋转、右键平移、滚轮缩放；滑条可叠加旋转与前后左右上下平移，缩放条用于缩放点云视图，双击可重置视角。</div>
     </section>
-  </div>
+    <div id="rgbOverlay" class="rgb-overlay">
+      <div class="rgb-overlay-head">
+        <span>Robot RGB</span>
+        <button id="rgbOverlayToggle" type="button" class="rgb-overlay-toggle">收起</button>
+      </div>
+      <div class="rgb-overlay-body">
+        <img id="rgbOverlayImg" src="/stream.mjpeg" alt="RGB Stream" />
+      </div>
+      <div class="rgb-resize-handle h-n" data-dir="n"></div>
+      <div class="rgb-resize-handle h-s" data-dir="s"></div>
+      <div class="rgb-resize-handle h-e" data-dir="e"></div>
+      <div class="rgb-resize-handle h-w" data-dir="w"></div>
+      <div class="rgb-resize-handle h-ne" data-dir="ne"></div>
+      <div class="rgb-resize-handle h-nw" data-dir="nw"></div>
+      <div class="rgb-resize-handle h-se" data-dir="se"></div>
+      <div class="rgb-resize-handle h-sw" data-dir="sw"></div>
+    </div>
+  </main>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
   <script src="/static/perception.js"></script>
 </body>
 </html>

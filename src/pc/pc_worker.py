@@ -105,7 +105,7 @@ class PointCloudWorker:
                     time.sleep(0.05)
                     continue
 
-                # Query ^target T_source. Here source defaults to head_camera_color_optical_frame.
+                # Query ^target T_source, then source -> target.
                 T_target_source = self.tf_client.get_transform(
                     target_frame=self.config.target_frame,
                     source_frame=self.config.source_frame,
@@ -121,6 +121,8 @@ class PointCloudWorker:
                     "num_points": int(points_target.shape[0]),
                     "target_frame": self.config.target_frame,
                     "source_frame": self.config.source_frame,
+                    "origin_frame": "base_link" if self.config.target_frame == "base_link" else self.config.target_frame,
+                    "origin_xyz": [0.0, 0.0, 0.0],
                     "points_f32_b64": self._to_base64(points_target.astype(np.float32, copy=False)),
                     "colors_u8_b64": self._to_base64(colors_rgb.astype(np.uint8, copy=False)),
                     "ts_unix": time.time(),

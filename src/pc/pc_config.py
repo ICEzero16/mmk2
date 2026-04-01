@@ -36,8 +36,9 @@ class PointCloudConfig:
     tf_timeout_s: float = 0.8
     tf_cache_ttl_s: float = 0.2
     target_frame: str = "base_link"
-    # Query ^target T_source from TF server.
+    # Query ^target T_source from TF server and transform points from source->target.
     source_frame: str = "head_camera_link"
+    enforce_base_origin: bool = True
 
     @staticmethod
     def from_env() -> "PointCloudConfig":
@@ -53,5 +54,6 @@ class PointCloudConfig:
             tf_timeout_s=max(0.1, _get_env_float("MMK2_PC_TF_TIMEOUT", 0.8)),
             tf_cache_ttl_s=max(0.0, _get_env_float("MMK2_PC_TF_CACHE_TTL", 0.2)),
             target_frame=os.environ.get("MMK2_PC_TARGET_FRAME", "base_link"),
-            source_frame=os.environ.get("MMK2_PC_SOURCE_FRAME", "head_camera_color_optical_frame"),
+            source_frame=os.environ.get("MMK2_PC_SOURCE_FRAME", "head_camera_link"),
+            enforce_base_origin=_get_env_bool("MMK2_PC_ENFORCE_BASE_ORIGIN", True),
         )
