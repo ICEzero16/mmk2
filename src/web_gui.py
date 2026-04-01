@@ -242,19 +242,74 @@ class MMK2WebGUI:
             return self.frame_id, self.latest_head.copy()
 
     def _build_detector_default_configs(self):
-        cfg = {}
-        cfg["yolo"] = {
+        fallback_yolo = {
             "model_path": str(DEFAULT_YOLO_CONFIG.get("model_path", "yolo11x.onnx")),
             "conf_threshold": float(DEFAULT_YOLO_CONFIG.get("conf_threshold", 0.6)),
             "class_whitelist": DEFAULT_YOLO_CONFIG.get("class_whitelist"),
             "top_k": DEFAULT_YOLO_CONFIG.get("top_k"),
             "add_center": bool(DEFAULT_YOLO_CONFIG.get("add_center", True)),
         }
-        cfg["aruco"] = {
-            "aruco_dict": int(DEFAULT_ARUCO_CONFIG.get("aruco_dict")),
+        aruco_default_id = int(DEFAULT_ARUCO_CONFIG.get("aruco_dict", cv2.aruco.DICT_4X4_1000))
+        fallback_aruco = {
+            "aruco_dict": self._aruco_dict_id_to_name(aruco_default_id) or aruco_default_id,
             "marker_size": float(DEFAULT_ARUCO_CONFIG.get("marker_size", 0.04)),
         }
+
+        cfg = {"yolo": dict(fallback_yolo), "aruco": dict(fallback_aruco)}
+        json_paths = {
+            "yolo": os.path.join(BASE_DIR, "detector", "yolo", "config.json"),
+            "aruco": os.path.join(BASE_DIR, "detector", "aruco", "config.json"),
+        }
+
+        for name, path in json_paths.items():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    cfg[name].update(data)
+            except Exception as e:
+                self.log(f"detector default config fallback to python for {name}: {e}")
+
         return cfg
+
+    @staticmethod
+    def _aruco_name_to_id_map():
+        return {
+            name: value
+            for name, value in vars(cv2.aruco).items()
+            if name.startswith("DICT_") and isinstance(value, int)
+        }
+
+    @classmethod
+    def _aruco_dict_id_to_name(cls, aruco_id: int):
+        id_to_name = {}
+        for name, value in cls._aruco_name_to_id_map().items():
+            if value not in id_to_name:
+                id_to_name[value] = name
+        return id_to_name.get(int(aruco_id))
+
+    @classmethod
+    def _resolve_aruco_dict_id(cls, value):
+        if isinstance(value, int):
+            return int(value)
+
+        if value is None:
+            return int(cv2.aruco.DICT_4X4_1000)
+
+        name_to_id = cls._aruco_name_to_id_map()
+        s = str(value).strip()
+        if not s:
+            return int(cv2.aruco.DICT_4X4_1000)
+
+        if s in name_to_id:
+            return int(name_to_id[s])
+
+        if s.lstrip("-").isdigit():
+            return int(s)
+
+        raise ValueError(
+            f"Unknown aruco_dict '{value}'. Supported: {', '.join(sorted(name_to_id.keys()))}"
+        )
 
     @staticmethod
     def _to_bool(v, default=False):
@@ -305,9 +360,11 @@ class MMK2WebGUI:
 
         if name == "aruco":
             if "aruco_dict" in user_cfg and user_cfg["aruco_dict"] is not None:
-                base["aruco_dict"] = int(user_cfg["aruco_dict"])
+                base["aruco_dict"] = user_cfg["aruco_dict"]
             if "marker_size" in user_cfg and user_cfg["marker_size"] is not None:
                 base["marker_size"] = float(user_cfg["marker_size"])
+            aruco_id = self._resolve_aruco_dict_id(base.get("aruco_dict"))
+            base["aruco_dict"] = self._aruco_dict_id_to_name(aruco_id) or aruco_id
             return base
 
         return base
@@ -332,9 +389,10 @@ class MMK2WebGUI:
                 },
             )
         if name == "aruco":
+            aruco_id = self._resolve_aruco_dict_id(normalized_config.get("aruco_dict"))
             return create_detector(
                 "aruco",
-                aruco_dict=int(normalized_config.get("aruco_dict")),
+                aruco_dict=aruco_id,
                 post_kwargs={"marker_size": float(normalized_config.get("marker_size", 0.04))},
             )
         return create_detector(name)
@@ -652,6 +710,7 @@ class MMK2WebGUI:
 
         @app.route("/api/detector/list")
         def api_detector_list():
+            self.detector_default_configs = self._build_detector_default_configs()
             default_detector = "yolo" if "yolo" in self.supported_detectors else self.supported_detectors[0]
             return jsonify(
                 {
