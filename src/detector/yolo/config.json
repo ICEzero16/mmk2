@@ -1,0 +1,7 @@
+{
+  "model_path": "yolo11x.onnx",
+  "conf_threshold": 0.6,
+  "class_whitelist": null,
+  "top_k": null,
+  "add_center": true
+}
