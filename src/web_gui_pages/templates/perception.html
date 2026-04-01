@@ -295,13 +295,25 @@
     .slider-row input[type="range"] {
       width: 100%;
     }
-    .slider-row select {
-      width: 100%;
-      background: #0f1b2a;
-      color: #d7e8fb;
+    .axis-group {
+      display: inline-flex;
+      gap: 6px;
+    }
+    .axis-btn {
+      min-width: 36px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
       border: 1px solid #3a5678;
-      border-radius: 6px;
-      padding: 5px 8px;
+      background: #112033;
+      color: #cfe2f7;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .axis-btn.active {
+      border-color: #4ebd8e;
+      background: #1a4b3e;
+      color: #e9fff6;
     }
     .slider-row .val {
       text-align: right;
@@ -335,13 +347,13 @@
       <div class="control-box">
         <button id="toggleCloudBtn" class="ctrl-btn">隐藏点云</button>
         <div class="slider-row">
-          <label for="axisSelect">轴向</label>
-          <select id="axisSelect">
-            <option value="x">X 轴</option>
-            <option value="y">Y 轴</option>
-            <option value="z">Z 轴</option>
-          </select>
-          <span class="val" id="axisState">R(0,0,0) T(0,0,0)</span>
+          <label>轴向</label>
+          <div class="axis-group" id="axisGroup">
+            <button type="button" class="axis-btn active" data-axis="x">X</button>
+            <button type="button" class="axis-btn" data-axis="y">Y</button>
+            <button type="button" class="axis-btn" data-axis="z">Z</button>
+          </div>
+          <span class="val" id="axisState">axis:X R:0° T:0.00m</span>
         </div>
         <div class="slider-row">
           <label for="axisRotateSlider">旋转</label>

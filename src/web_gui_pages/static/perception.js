@@ -19,7 +19,8 @@
   var statusEl = document.getElementById("pcStatus");
 
   var toggleCloudBtn = document.getElementById("toggleCloudBtn");
-  var axisSelect = document.getElementById("axisSelect");
+  var axisGroup = document.getElementById("axisGroup");
+  var axisButtons = axisGroup ? axisGroup.querySelectorAll(".axis-btn") : [];
   var axisRotateSlider = document.getElementById("axisRotateSlider");
   var axisMoveSlider = document.getElementById("axisMoveSlider");
   var zoomSlider = document.getElementById("zoomSlider");
@@ -153,14 +154,14 @@
   scene.add(cloud);
 
   var controls = null;
-  var baseOrigin = new THREE.Vector3(0, 0, 0);
   var viewCtrl = {
-    baseCenter: new THREE.Vector3(0, 0, 0),
-    baseOffset: new THREE.Vector3(1.5, -1.6, 1.1),
     axis: "x",
-    rotateDeg: { x: 0.0, y: 0.0, z: 0.0 },
-    moveM: { x: 0.0, y: 0.0, z: 0.0 },
+    rotateDeg: 0.0,
+    moveM: 0.0,
     zoomScale: 1.0,
+    prevRotateDeg: 0.0,
+    prevMoveM: 0.0,
+    prevZoomScale: 1.0,
   };
 
   var cloudVisible = true;
@@ -172,15 +173,18 @@
     return AXES.indexOf(a) >= 0 ? a : "x";
   }
 
-  function captureBaseView() {
-    var center = controls ? controls.target.clone() : baseOrigin.clone();
-    var vec = new THREE.Vector3().subVectors(camera.position, center);
-    if (vec.length() < 1e-6) {
-      vec.set(1.5, -1.6, 1.1);
-    }
-    viewCtrl.baseCenter.copy(center);
-    // Keep the same visual distance after applyViewBySliders divides by zoomScale.
-    viewCtrl.baseOffset.copy(vec).multiplyScalar(Math.max(0.1, viewCtrl.zoomScale));
+  function axisUnitVec(axis) {
+    var a = normAxis(axis);
+    if (a === "y") return new THREE.Vector3(0, 1, 0);
+    if (a === "z") return new THREE.Vector3(0, 0, 1);
+    return new THREE.Vector3(1, 0, 0);
+  }
+
+  function getCurrentTarget() {
+    if (controls) return controls.target.clone();
+    var lookDir = new THREE.Vector3();
+    camera.getWorldDirection(lookDir);
+    return camera.position.clone().addScaledVector(lookDir, 2.0);
   }
 
   function estimateFitDistanceFromOrigin(pts) {
@@ -212,73 +216,95 @@
 
   function syncAxisControlInputs() {
     var axis = normAxis(viewCtrl.axis);
-    if (axisSelect) axisSelect.value = axis;
-    if (axisRotateSlider) axisRotateSlider.value = String(viewCtrl.rotateDeg[axis] || 0);
-    if (axisMoveSlider) axisMoveSlider.value = String(viewCtrl.moveM[axis] || 0);
+    for (var i = 0; i < axisButtons.length; i++) {
+      var btn = axisButtons[i];
+      var bAxis = normAxis(btn.getAttribute("data-axis"));
+      btn.classList.toggle("active", bAxis === axis);
+    }
+    if (axisRotateSlider) axisRotateSlider.value = String(viewCtrl.rotateDeg || 0);
+    if (axisMoveSlider) axisMoveSlider.value = String(viewCtrl.moveM || 0);
   }
 
   function updateSliderText() {
     var axis = normAxis(viewCtrl.axis);
-    var r = viewCtrl.rotateDeg;
-    var t = viewCtrl.moveM;
-    if (axisRotateVal) axisRotateVal.textContent = String(Math.round(viewCtrl.rotateDeg[axis] || 0)) + "°";
-    if (axisMoveVal) axisMoveVal.textContent = (viewCtrl.moveM[axis] || 0).toFixed(2) + "m";
+    if (axisRotateVal) axisRotateVal.textContent = String(Math.round(viewCtrl.rotateDeg || 0)) + "°";
+    if (axisMoveVal) axisMoveVal.textContent = (viewCtrl.moveM || 0).toFixed(2) + "m";
     if (axisState) {
-      axisState.textContent =
-        "R(" + Math.round(r.x) + "," + Math.round(r.y) + "," + Math.round(r.z) + ") " +
-        "T(" + t.x.toFixed(2) + "," + t.y.toFixed(2) + "," + t.z.toFixed(2) + ")";
+      axisState.textContent = "axis:" + axis.toUpperCase() + " R:" + Math.round(viewCtrl.rotateDeg || 0) + "° T:" + (viewCtrl.moveM || 0).toFixed(2) + "m";
     }
     if (zoomVal) zoomVal.textContent = viewCtrl.zoomScale.toFixed(2) + "x";
   }
 
-  function applyViewBySliders() {
-    var shiftedTarget = viewCtrl.baseCenter.clone().add(
-      new THREE.Vector3(viewCtrl.moveM.x, viewCtrl.moveM.y, viewCtrl.moveM.z)
+  function applyAxisRotateDelta(deltaDeg) {
+    if (!isFinite(deltaDeg) || Math.abs(deltaDeg) < 1e-6) return;
+    var axis = normAxis(viewCtrl.axis);
+    var axisVec = axisUnitVec(axis);
+    var target = getCurrentTarget();
+    var camOffset = camera.position.clone().sub(target);
+    var dist = camOffset.length();
+    if (!isFinite(dist) || dist < 1e-6) {
+      return;
+    }
+    var quat = new THREE.Quaternion().setFromAxisAngle(
+      axisVec,
+      THREE.MathUtils.degToRad(deltaDeg)
     );
-
-    var quat = new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(
-        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.x),
-        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.y),
-        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.z),
-        "XYZ"
-      )
-    );
-    var camOffset = viewCtrl.baseOffset.clone().applyQuaternion(quat).multiplyScalar(1.0 / Math.max(0.1, viewCtrl.zoomScale));
-    var camPos = shiftedTarget.clone().add(camOffset);
-
-    camera.position.copy(camPos);
+    camOffset.applyQuaternion(quat);
+    camera.position.copy(target.clone().add(camOffset));
     if (controls) {
-      controls.target.copy(shiftedTarget);
+      controls.target.copy(target);
       controls.update();
     } else {
-      camera.lookAt(shiftedTarget);
+      camera.lookAt(target);
     }
-    updateCameraClipFromDistance(camOffset.length());
-    updateSliderText();
+    updateCameraClipFromDistance(dist);
+  }
+
+  function applyAxisMoveDelta(deltaM) {
+    if (!isFinite(deltaM) || Math.abs(deltaM) < 1e-6) return;
+    var axisVec = axisUnitVec(viewCtrl.axis);
+    camera.position.addScaledVector(axisVec, deltaM);
+    var target = getCurrentTarget().addScaledVector(axisVec, deltaM);
+    if (controls) {
+      controls.target.copy(target);
+      controls.update();
+    } else {
+      camera.lookAt(target);
+    }
+  }
+
+  function applyZoomScale(nextScale) {
+    var prevScale = Math.max(0.05, viewCtrl.prevZoomScale);
+    var currScale = Math.max(0.05, nextScale);
+    var ratio = currScale / prevScale;
+    if (!isFinite(ratio) || Math.abs(ratio - 1.0) < 1e-6) return;
+    var target = getCurrentTarget();
+    var camOffset = camera.position.clone().sub(target);
+    var dist = camOffset.length();
+    if (!isFinite(dist) || dist < 1e-6) return;
+    var nextDist = Math.max(0.08, Math.min(80.0, dist / ratio));
+    camOffset.setLength(nextDist);
+    camera.position.copy(target.clone().add(camOffset));
+    if (controls) {
+      controls.target.copy(target);
+      controls.update();
+    } else {
+      camera.lookAt(target);
+    }
+    updateCameraClipFromDistance(nextDist);
   }
 
   function resetSlidersToZero() {
-    viewCtrl.rotateDeg.x = 0.0;
-    viewCtrl.rotateDeg.y = 0.0;
-    viewCtrl.rotateDeg.z = 0.0;
-    viewCtrl.moveM.x = 0.0;
-    viewCtrl.moveM.y = 0.0;
-    viewCtrl.moveM.z = 0.0;
+    viewCtrl.rotateDeg = 0.0;
+    viewCtrl.moveM = 0.0;
+    viewCtrl.prevRotateDeg = 0.0;
+    viewCtrl.prevMoveM = 0.0;
     syncAxisControlInputs();
     updateSliderText();
   }
 
   function resetViewToBaseOrigin() {
-    var dir = viewCtrl.baseOffset.clone();
-    if (dir.length() < 1e-6) {
-      dir.set(1.5, -1.6, 1.1);
-    }
-    dir.normalize().multiplyScalar(latestFitDistance * Math.max(0.1, viewCtrl.zoomScale));
-    viewCtrl.baseCenter.copy(baseOrigin);
-    viewCtrl.baseOffset.copy(dir);
     resetSlidersToZero();
-    applyViewBySliders();
   }
 
   function clampRgbOverlay() {
@@ -336,15 +362,13 @@
       RIGHT: THREE.MOUSE.PAN,
     };
     controls.addEventListener("end", function () {
-      captureBaseView();
       resetSlidersToZero();
     });
     controls.update();
   }
 
-  captureBaseView();
   resetSlidersToZero();
-  applyViewBySliders();
+  updateCameraClipFromDistance(camera.position.distanceTo(getCurrentTarget()));
 
   function decodeBase64ToBytes(base64Text) {
     var bin = atob(base64Text);
@@ -430,25 +454,35 @@
     });
   }
 
-  if (axisSelect) {
-    axisSelect.addEventListener("change", function () {
-      viewCtrl.axis = normAxis(axisSelect.value);
-      syncAxisControlInputs();
-      updateSliderText();
-    });
+  for (var axisBtnI = 0; axisBtnI < axisButtons.length; axisBtnI++) {
+    (function (btn) {
+      btn.addEventListener("click", function () {
+        viewCtrl.axis = normAxis(btn.getAttribute("data-axis"));
+        syncAxisControlInputs();
+        updateSliderText();
+      });
+    })(axisButtons[axisBtnI]);
   }
   if (axisRotateSlider) {
     axisRotateSlider.addEventListener("input", function () {
-      var axis = normAxis(viewCtrl.axis);
-      viewCtrl.rotateDeg[axis] = parseFloat(axisRotateSlider.value || "0");
-      applyViewBySliders();
+      var nextVal = parseFloat(axisRotateSlider.value || "0");
+      if (!isFinite(nextVal)) nextVal = 0.0;
+      var delta = nextVal - viewCtrl.prevRotateDeg;
+      viewCtrl.rotateDeg = nextVal;
+      viewCtrl.prevRotateDeg = nextVal;
+      applyAxisRotateDelta(delta);
+      updateSliderText();
     });
   }
   if (axisMoveSlider) {
     axisMoveSlider.addEventListener("input", function () {
-      var axis = normAxis(viewCtrl.axis);
-      viewCtrl.moveM[axis] = parseFloat(axisMoveSlider.value || "0");
-      applyViewBySliders();
+      var nextVal = parseFloat(axisMoveSlider.value || "0");
+      if (!isFinite(nextVal)) nextVal = 0.0;
+      var delta = nextVal - viewCtrl.prevMoveM;
+      viewCtrl.moveM = nextVal;
+      viewCtrl.prevMoveM = nextVal;
+      applyAxisMoveDelta(delta);
+      updateSliderText();
     });
   }
 
@@ -471,11 +505,14 @@
 
   if (zoomSlider) {
     zoomSlider.addEventListener("input", function () {
-      viewCtrl.zoomScale = parseFloat(zoomSlider.value || "1");
-      if (!isFinite(viewCtrl.zoomScale) || viewCtrl.zoomScale <= 0) {
-        viewCtrl.zoomScale = 1.0;
+      var nextScale = parseFloat(zoomSlider.value || "1");
+      if (!isFinite(nextScale) || nextScale <= 0) {
+        nextScale = 1.0;
       }
-      applyViewBySliders();
+      applyZoomScale(nextScale);
+      viewCtrl.zoomScale = nextScale;
+      viewCtrl.prevZoomScale = nextScale;
+      updateSliderText();
     });
   }
 
@@ -621,6 +658,7 @@
     if (!isFinite(viewCtrl.zoomScale) || viewCtrl.zoomScale <= 0) {
       viewCtrl.zoomScale = 1.0;
     }
+    viewCtrl.prevZoomScale = viewCtrl.zoomScale;
   }
   initRgbOverlayPosition();
   clampRgbOverlay();
