@@ -2,3 +2,6 @@ argparse
 numpy
 scipy
 opencv-python
+flask
+requests
+pyyaml
