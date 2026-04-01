@@ -295,6 +295,14 @@
     .slider-row input[type="range"] {
       width: 100%;
     }
+    .slider-row select {
+      width: 100%;
+      background: #0f1b2a;
+      color: #d7e8fb;
+      border: 1px solid #3a5678;
+      border-radius: 6px;
+      padding: 5px 8px;
+    }
     .slider-row .val {
       text-align: right;
       color: #9bd9ff;
@@ -327,24 +335,23 @@
       <div class="control-box">
         <button id="toggleCloudBtn" class="ctrl-btn">隐藏点云</button>
         <div class="slider-row">
-          <label for="yawSlider">旋转</label>
-          <input id="yawSlider" type="range" min="-180" max="180" step="1" value="0" />
-          <span class="val" id="yawVal">0°</span>
+          <label for="axisSelect">轴向</label>
+          <select id="axisSelect">
+            <option value="x">X 轴</option>
+            <option value="y">Y 轴</option>
+            <option value="z">Z 轴</option>
+          </select>
+          <span class="val" id="axisState">R(0,0,0) T(0,0,0)</span>
         </div>
         <div class="slider-row">
-          <label for="fbSlider">前后</label>
-          <input id="fbSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
-          <span class="val" id="fbVal">0.00m</span>
+          <label for="axisRotateSlider">旋转</label>
+          <input id="axisRotateSlider" type="range" min="-180" max="180" step="1" value="0" />
+          <span class="val" id="axisRotateVal">0°</span>
         </div>
         <div class="slider-row">
-          <label for="lrSlider">左右</label>
-          <input id="lrSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
-          <span class="val" id="lrVal">0.00m</span>
-        </div>
-        <div class="slider-row">
-          <label for="udSlider">上下</label>
-          <input id="udSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
-          <span class="val" id="udVal">0.00m</span>
+          <label for="axisMoveSlider">平移</label>
+          <input id="axisMoveSlider" type="range" min="-1.50" max="1.50" step="0.01" value="0" />
+          <span class="val" id="axisMoveVal">0.00m</span>
         </div>
         <div class="slider-row">
           <label for="zoomSlider">缩放</label>
@@ -352,7 +359,7 @@
           <span class="val" id="zoomVal">1.00x</span>
         </div>
       </div>
-      <div class="hint">操作说明: 鼠标左键旋转、右键平移、滚轮缩放；滑条可叠加旋转与前后左右上下平移，缩放条用于缩放点云视图，双击可重置视角。</div>
+      <div class="hint">操作说明: 先选 X/Y/Z 轴，再用旋转和平移条调视角；缩放条用于缩放点云视图。鼠标左键旋转、右键平移、滚轮缩放，双击可重置视角。</div>
     </section>
     <div id="rgbOverlay" class="rgb-overlay">
       <div class="rgb-overlay-head">

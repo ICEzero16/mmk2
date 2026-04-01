@@ -19,15 +19,13 @@
   var statusEl = document.getElementById("pcStatus");
 
   var toggleCloudBtn = document.getElementById("toggleCloudBtn");
-  var yawSlider = document.getElementById("yawSlider");
-  var fbSlider = document.getElementById("fbSlider");
-  var lrSlider = document.getElementById("lrSlider");
-  var udSlider = document.getElementById("udSlider");
+  var axisSelect = document.getElementById("axisSelect");
+  var axisRotateSlider = document.getElementById("axisRotateSlider");
+  var axisMoveSlider = document.getElementById("axisMoveSlider");
   var zoomSlider = document.getElementById("zoomSlider");
-  var yawVal = document.getElementById("yawVal");
-  var fbVal = document.getElementById("fbVal");
-  var lrVal = document.getElementById("lrVal");
-  var udVal = document.getElementById("udVal");
+  var axisRotateVal = document.getElementById("axisRotateVal");
+  var axisMoveVal = document.getElementById("axisMoveVal");
+  var axisState = document.getElementById("axisState");
   var zoomVal = document.getElementById("zoomVal");
 
   var rgbOverlayEl = document.getElementById("rgbOverlay");
@@ -158,29 +156,31 @@
   var baseOrigin = new THREE.Vector3(0, 0, 0);
   var viewCtrl = {
     baseCenter: new THREE.Vector3(0, 0, 0),
-    baseDistance: 2.0,
-    baseElevation: 0.4,
-    baseAzimuth: -0.8,
-    yawDeg: 0.0,
-    moveForward: 0.0,
-    moveLeft: 0.0,
-    moveUp: 0.0,
+    baseOffset: new THREE.Vector3(1.5, -1.6, 1.1),
+    axis: "x",
+    rotateDeg: { x: 0.0, y: 0.0, z: 0.0 },
+    moveM: { x: 0.0, y: 0.0, z: 0.0 },
     zoomScale: 1.0,
   };
 
   var cloudVisible = true;
   var latestFitDistance = 2.0;
+  var AXES = ["x", "y", "z"];
+
+  function normAxis(axis) {
+    var a = String(axis || "x").toLowerCase();
+    return AXES.indexOf(a) >= 0 ? a : "x";
+  }
 
   function captureBaseView() {
     var center = controls ? controls.target.clone() : baseOrigin.clone();
     var vec = new THREE.Vector3().subVectors(camera.position, center);
-    var dist = vec.length();
-    var az = Math.atan2(vec.y, vec.x);
-    var elev = Math.atan2(vec.z, Math.sqrt(vec.x * vec.x + vec.y * vec.y));
+    if (vec.length() < 1e-6) {
+      vec.set(1.5, -1.6, 1.1);
+    }
     viewCtrl.baseCenter.copy(center);
-    viewCtrl.baseDistance = Math.max(0.2, dist * Math.max(0.1, viewCtrl.zoomScale));
-    viewCtrl.baseAzimuth = az;
-    viewCtrl.baseElevation = elev;
+    // Keep the same visual distance after applyViewBySliders divides by zoomScale.
+    viewCtrl.baseOffset.copy(vec).multiplyScalar(Math.max(0.1, viewCtrl.zoomScale));
   }
 
   function estimateFitDistanceFromOrigin(pts) {
@@ -210,36 +210,42 @@
     camera.updateProjectionMatrix();
   }
 
+  function syncAxisControlInputs() {
+    var axis = normAxis(viewCtrl.axis);
+    if (axisSelect) axisSelect.value = axis;
+    if (axisRotateSlider) axisRotateSlider.value = String(viewCtrl.rotateDeg[axis] || 0);
+    if (axisMoveSlider) axisMoveSlider.value = String(viewCtrl.moveM[axis] || 0);
+  }
+
   function updateSliderText() {
-    if (yawVal) yawVal.textContent = String(Math.round(viewCtrl.yawDeg)) + "°";
-    if (fbVal) fbVal.textContent = viewCtrl.moveForward.toFixed(2) + "m";
-    if (lrVal) lrVal.textContent = viewCtrl.moveLeft.toFixed(2) + "m";
-    if (udVal) udVal.textContent = viewCtrl.moveUp.toFixed(2) + "m";
+    var axis = normAxis(viewCtrl.axis);
+    var r = viewCtrl.rotateDeg;
+    var t = viewCtrl.moveM;
+    if (axisRotateVal) axisRotateVal.textContent = String(Math.round(viewCtrl.rotateDeg[axis] || 0)) + "°";
+    if (axisMoveVal) axisMoveVal.textContent = (viewCtrl.moveM[axis] || 0).toFixed(2) + "m";
+    if (axisState) {
+      axisState.textContent =
+        "R(" + Math.round(r.x) + "," + Math.round(r.y) + "," + Math.round(r.z) + ") " +
+        "T(" + t.x.toFixed(2) + "," + t.y.toFixed(2) + "," + t.z.toFixed(2) + ")";
+    }
     if (zoomVal) zoomVal.textContent = viewCtrl.zoomScale.toFixed(2) + "x";
   }
 
   function applyViewBySliders() {
-    var target = viewCtrl.baseCenter.clone();
-    var az = viewCtrl.baseAzimuth + THREE.MathUtils.degToRad(viewCtrl.yawDeg);
-    var camDist = viewCtrl.baseDistance / Math.max(0.1, viewCtrl.zoomScale);
-    var rxy = camDist * Math.cos(viewCtrl.baseElevation);
-    var z = camDist * Math.sin(viewCtrl.baseElevation);
-
-    var forward = new THREE.Vector3(Math.cos(az), Math.sin(az), 0.0);
-    var left = new THREE.Vector3(-Math.sin(az), Math.cos(az), 0.0);
-    var up = new THREE.Vector3(0.0, 0.0, 1.0);
-
-    var pan = new THREE.Vector3()
-      .addScaledVector(forward, viewCtrl.moveForward)
-      .addScaledVector(left, viewCtrl.moveLeft)
-      .addScaledVector(up, viewCtrl.moveUp);
-
-    var shiftedTarget = target.clone().add(pan);
-    var camPos = new THREE.Vector3(
-      shiftedTarget.x + rxy * Math.cos(az),
-      shiftedTarget.y + rxy * Math.sin(az),
-      shiftedTarget.z + z
+    var shiftedTarget = viewCtrl.baseCenter.clone().add(
+      new THREE.Vector3(viewCtrl.moveM.x, viewCtrl.moveM.y, viewCtrl.moveM.z)
     );
+
+    var quat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(
+        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.x),
+        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.y),
+        THREE.MathUtils.degToRad(viewCtrl.rotateDeg.z),
+        "XYZ"
+      )
+    );
+    var camOffset = viewCtrl.baseOffset.clone().applyQuaternion(quat).multiplyScalar(1.0 / Math.max(0.1, viewCtrl.zoomScale));
+    var camPos = shiftedTarget.clone().add(camOffset);
 
     camera.position.copy(camPos);
     if (controls) {
@@ -248,25 +254,29 @@
     } else {
       camera.lookAt(shiftedTarget);
     }
+    updateCameraClipFromDistance(camOffset.length());
     updateSliderText();
   }
 
   function resetSlidersToZero() {
-    viewCtrl.yawDeg = 0.0;
-    viewCtrl.moveForward = 0.0;
-    viewCtrl.moveLeft = 0.0;
-    viewCtrl.moveUp = 0.0;
-
-    if (yawSlider) yawSlider.value = "0";
-    if (fbSlider) fbSlider.value = "0";
-    if (lrSlider) lrSlider.value = "0";
-    if (udSlider) udSlider.value = "0";
-
+    viewCtrl.rotateDeg.x = 0.0;
+    viewCtrl.rotateDeg.y = 0.0;
+    viewCtrl.rotateDeg.z = 0.0;
+    viewCtrl.moveM.x = 0.0;
+    viewCtrl.moveM.y = 0.0;
+    viewCtrl.moveM.z = 0.0;
+    syncAxisControlInputs();
     updateSliderText();
   }
 
   function resetViewToBaseOrigin() {
-    viewCtrl.baseDistance = latestFitDistance * Math.max(0.1, viewCtrl.zoomScale);
+    var dir = viewCtrl.baseOffset.clone();
+    if (dir.length() < 1e-6) {
+      dir.set(1.5, -1.6, 1.1);
+    }
+    dir.normalize().multiplyScalar(latestFitDistance * Math.max(0.1, viewCtrl.zoomScale));
+    viewCtrl.baseCenter.copy(baseOrigin);
+    viewCtrl.baseOffset.copy(dir);
     resetSlidersToZero();
     applyViewBySliders();
   }
@@ -420,27 +430,24 @@
     });
   }
 
-  if (yawSlider) {
-    yawSlider.addEventListener("input", function () {
-      viewCtrl.yawDeg = parseFloat(yawSlider.value || "0");
+  if (axisSelect) {
+    axisSelect.addEventListener("change", function () {
+      viewCtrl.axis = normAxis(axisSelect.value);
+      syncAxisControlInputs();
+      updateSliderText();
+    });
+  }
+  if (axisRotateSlider) {
+    axisRotateSlider.addEventListener("input", function () {
+      var axis = normAxis(viewCtrl.axis);
+      viewCtrl.rotateDeg[axis] = parseFloat(axisRotateSlider.value || "0");
       applyViewBySliders();
     });
   }
-  if (fbSlider) {
-    fbSlider.addEventListener("input", function () {
-      viewCtrl.moveForward = parseFloat(fbSlider.value || "0");
-      applyViewBySliders();
-    });
-  }
-  if (lrSlider) {
-    lrSlider.addEventListener("input", function () {
-      viewCtrl.moveLeft = parseFloat(lrSlider.value || "0");
-      applyViewBySliders();
-    });
-  }
-  if (udSlider) {
-    udSlider.addEventListener("input", function () {
-      viewCtrl.moveUp = parseFloat(udSlider.value || "0");
+  if (axisMoveSlider) {
+    axisMoveSlider.addEventListener("input", function () {
+      var axis = normAxis(viewCtrl.axis);
+      viewCtrl.moveM[axis] = parseFloat(axisMoveSlider.value || "0");
       applyViewBySliders();
     });
   }
@@ -619,6 +626,6 @@
   clampRgbOverlay();
   updateSliderText();
   setInterval(pollPointCloud, 300);
-  setStatus("操作: 鼠标左键旋转，右键平移，滚轮缩放；滑条可叠加旋转与前后左右上下平移，缩放条可缩放点云视图");
+  setStatus("操作: 先选 X/Y/Z 轴，再用旋转和平移条调整；滚轮或缩放条可缩放视图");
   pollPointCloud();
 })();
