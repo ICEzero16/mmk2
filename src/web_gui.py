@@ -406,6 +406,17 @@ class MMK2WebGUI:
                 return jsonify({"ok": False, "error": err}), 503
             return jsonify(payload)
 
+        @app.route("/api/pcd_raw")
+        def api_pcd_raw():
+            if self.pc_worker is None:
+                return jsonify({"ok": False, "error": "pointcloud worker disabled"}), 503
+
+            payload = self.pc_worker.get_latest_raw_payload()
+            if payload is None:
+                err = self.pc_worker.get_latest_error() or "raw pointcloud not available"
+                return jsonify({"ok": False, "error": err}), 503
+            return jsonify(payload)
+
     def run(self):
         self.log(f"Starting web server at http://{self.host}:{self.port}")
         try:
