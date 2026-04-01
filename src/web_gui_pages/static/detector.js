@@ -98,7 +98,11 @@
   function renderLoadedModels() {
     var visibleModels = getVisibleLoadedModels();
     if (!Array.isArray(visibleModels) || visibleModels.length === 0) {
-      loadedModelSelect.innerHTML = '<option value="">(无已加载模型)</option>';
+      loadedModelSelect.innerHTML = "";
+      var emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "(无已加载模型)";
+      loadedModelSelect.appendChild(emptyOpt);
       var activeAll = loadedModels.find(function (x) {
         return x.key === activeModelKey;
       });
@@ -110,20 +114,16 @@
       return;
     }
 
-    loadedModelSelect.innerHTML = visibleModels
-      .map(function (item) {
-        var selected = item.key === activeModelKey ? " selected" : "";
-        return (
-          '<option value="' +
-          String(item.key) +
-          '"' +
-          selected +
-          ">" +
-          loadedLabel(item) +
-          "</option>"
-        );
-      })
-      .join("");
+    loadedModelSelect.innerHTML = "";
+    visibleModels.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = String(item.key);
+      opt.textContent = loadedLabel(item);
+      if (item.key === activeModelKey) {
+        opt.selected = true;
+      }
+      loadedModelSelect.appendChild(opt);
+    });
 
     var active = visibleModels.find(function (x) {
       return x.key === activeModelKey;
@@ -142,14 +142,17 @@
     }
   }
 
-  function applyActiveModelToEditor() {
+  function applyActiveModelToEditor(forceApply) {
     var active = loadedModels.find(function (x) {
       return x.key === activeModelKey;
     });
     if (!active) return;
     var selectedDetector = String(detectorSelect.value || defaultDetectorName || "").trim();
-    if (selectedDetector && String(active.name || "") !== selectedDetector) {
+    if (!forceApply && selectedDetector && String(active.name || "") !== selectedDetector) {
       return;
+    }
+    if (active.name && detectorSelect.querySelector('option[value="' + String(active.name) + '"]')) {
+      detectorSelect.value = String(active.name);
     }
     if (modelNameInput) {
       modelNameInput.value = String(active.display_name || active.name || detectorSelect.value || "");
@@ -225,6 +228,17 @@
       renderLoadedModels();
       applyActiveModelToEditor();
     } catch (err) {
+      var msg = err && err.message ? String(err.message) : String(err);
+      if (msg.indexOf("detector key not found") >= 0) {
+        activeModelKey = null;
+        try {
+          await syncDetectorMeta();
+          setStatus("模型已失效，已刷新列表，请重新选择并切换", true);
+        } catch (_e) {
+          setStatus("检测失败: " + msg, true);
+        }
+        return;
+      }
       setStatus("检测失败: " + (err && err.message ? err.message : String(err)), true);
     } finally {
       inFlight = false;
@@ -338,7 +352,7 @@
     loadedModels = Array.isArray(data.loaded) ? data.loaded : [];
     activeModelKey = data.active_key || key;
     renderLoadedModels();
-    applyActiveModelToEditor();
+    applyActiveModelToEditor(true);
     setStatus("已切换到所选模型", false);
   }
 
