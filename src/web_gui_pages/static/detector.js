@@ -5,6 +5,7 @@
   var refreshBtn = document.getElementById("refreshBtn");
   var statusEl = document.getElementById("status");
   var frameEl = document.getElementById("detectorFrame");
+  var viewerWrapEl = document.getElementById("viewerWrap");
   var manualToolsEl = document.getElementById("manualTools");
   var manualClearBtn = document.getElementById("manualClearBtn");
   var manualBBoxOverlayEl = document.getElementById("manualBBoxOverlay");
@@ -31,6 +32,10 @@
   var activeModelKey = null;
   var defaultDetectorName = "yolo";
   var latestDetectorName = "";
+  var DEFAULT_RGB_WIDTH = 1920;
+  var DEFAULT_RGB_HEIGHT = 1080;
+  var rgbFrameWidth = DEFAULT_RGB_WIDTH;
+  var rgbFrameHeight = DEFAULT_RGB_HEIGHT;
 
   var manualDragState = {
     dragging: false,
@@ -41,6 +46,41 @@
   function setStatus(msg, isErr) {
     statusEl.textContent = msg;
     statusEl.classList.toggle("error", !!isErr);
+  }
+
+  function toPositiveInt(v, fallback) {
+    var n = parseInt(v, 10);
+    if (isFinite(n) && n > 0) return n;
+    return fallback;
+  }
+
+  function fitViewerToRgbResolution() {
+    if (!viewerWrapEl) return;
+    var hostEl = viewerWrapEl.parentElement || document.body;
+    var hostWidth = Number(hostEl.clientWidth || window.innerWidth || 0);
+    var maxW = Math.max(120, hostWidth - 4);
+    var maxH = Math.max(120, Math.floor(window.innerHeight * 0.68));
+    var baseW = Math.max(1, Number(rgbFrameWidth || DEFAULT_RGB_WIDTH));
+    var baseH = Math.max(1, Number(rgbFrameHeight || DEFAULT_RGB_HEIGHT));
+    var scale = Math.min(maxW / baseW, maxH / baseH, 1.0);
+    if (!(scale > 0) || !isFinite(scale)) {
+      scale = 1.0;
+    }
+    var showW = Math.max(1, Math.floor(baseW * scale));
+    var showH = Math.max(1, Math.floor(baseH * scale));
+    viewerWrapEl.style.aspectRatio = String(baseW) + " / " + String(baseH);
+    viewerWrapEl.style.width = String(showW) + "px";
+    viewerWrapEl.style.height = String(showH) + "px";
+  }
+
+  function updateRgbResolution(width, height) {
+    var w = toPositiveInt(width, rgbFrameWidth);
+    var h = toPositiveInt(height, rgbFrameHeight);
+    if (!(w > 0 && h > 0)) return;
+    if (w === rgbFrameWidth && h === rgbFrameHeight) return;
+    rgbFrameWidth = w;
+    rgbFrameHeight = h;
+    fitViewerToRgbResolution();
   }
 
   function updateConfigPanelVisibility() {
@@ -374,6 +414,9 @@
         throw new Error(data.error || "HTTP " + resp.status);
       }
 
+      if (data.frame_width && data.frame_height) {
+        updateRgbResolution(data.frame_width, data.frame_height);
+      }
       if (data.image_jpeg_b64) {
         frameEl.src = "data:image/jpeg;base64," + data.image_jpeg_b64;
       }
@@ -385,6 +428,10 @@
       setStatus(
         "detector=" +
           String(data.detector) +
+          " rgb=" +
+          String(data.frame_width || rgbFrameWidth) +
+          "x" +
+          String(data.frame_height || rgbFrameHeight) +
           " frame=" +
           String(data.frame_id) +
           " count=" +
@@ -609,6 +656,10 @@
   }
 
   if (frameEl) {
+    frameEl.addEventListener("load", function () {
+      updateRgbResolution(frameEl.naturalWidth, frameEl.naturalHeight);
+    });
+
     frameEl.addEventListener("mousedown", function (ev) {
       if (ev.button !== 0) return;
       if (!isManualDetectorActive()) return;
@@ -663,6 +714,10 @@
     }
   });
 
+  window.addEventListener("resize", function () {
+    fitViewerToRgbResolution();
+  });
+
   if (manualClearBtn) {
     manualClearBtn.addEventListener("click", async function () {
       try {
@@ -703,6 +758,7 @@
       setStatus("已暂停：请先编辑 JSON 并点击“加载模型”", false);
       updateConfigPanelVisibility();
       updateManualToolsVisibility();
+      fitViewerToRgbResolution();
     } catch (err) {
       setStatus("初始化失败: " + (err && err.message ? err.message : String(err)), true);
     }
