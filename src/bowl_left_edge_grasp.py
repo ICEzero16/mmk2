@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from detector import create_detector
+from detector import DetectorWrapper, create_detector
 from pc.pc_geometry import depth_to_points_and_colors, transform_points
 
 
@@ -21,9 +21,9 @@ class LeftEdgeGraspConfig:
     point_stride: int = 1
     z_band_min: Optional[float] = None
     z_band_max: Optional[float] = None
-    left_percentile: float = 5.0
-    x_band_width: float = 0.008
-    x_inner_offset: float = 0.005
+    left_percentile: float = 0.0
+    y_band_width: float = 0.008
+    y_inner_offset: float = 0
     fixed_grasp_z: Optional[float] = None
     min_points: int = 20
 
@@ -124,6 +124,7 @@ class BowlLeftEdgeGraspEstimator:
         if points_xyz.shape[0] < self.cfg.min_points:
             return None, np.empty((0, 3), dtype=np.float32)
 
+        # print("x_min : ", np.min(points_xyz[:, 0]), "x_max :", np.max(points_xyz[:, 0]), "z_min: ", np.min(points_xyz[:, 2]), "z_max: ", np.max(points_xyz[:, 2]))
         points = points_xyz
         if self.cfg.z_band_min is not None:
             points = points[points[:, 2] >= float(self.cfg.z_band_min)]
@@ -132,17 +133,19 @@ class BowlLeftEdgeGraspEstimator:
         if points.shape[0] < self.cfg.min_points:
             return None, np.empty((0, 3), dtype=np.float32)
 
-        x_vals = points[:, 0]
-        x_left = float(np.percentile(x_vals, float(self.cfg.left_percentile)))
-        band_max = x_left + float(self.cfg.x_band_width)
-        band = points[(points[:, 0] >= x_left) & (points[:, 0] <= band_max)]
+        y_vals = points[:, 1]
+        edge_percentile = float(np.clip(float(self.cfg.left_percentile), 0.0, 100.0))
+        # Left side is +Y: use high-percentile Y as edge.
+        y_edge = float(np.percentile(y_vals, 100.0 - edge_percentile))
+        band_min = y_edge - float(self.cfg.y_band_width)
+        band = points[(points[:, 1] >= band_min) & (points[:, 1] <= y_edge)]
 
         if band.shape[0] == 0:
             keep_k = min(30, points.shape[0])
-            sort_idx = np.argsort(points[:, 0])
-            band = points[sort_idx[:keep_k]]
+            sort_idx = np.argsort(points[:, 1])
+            band = points[sort_idx[-keep_k:]]
 
-        return x_left, band
+        return y_edge, band
 
     def estimate_from_detections(
         self,
@@ -162,12 +165,13 @@ class BowlLeftEdgeGraspEstimator:
                 continue
 
             points_base = self._bbox_to_base_points(rgb_bgr, depth_mm, bbox, tmat_base_cam)
-            x_left, left_band = self._select_left_band(points_base)
-            if x_left is None or left_band.shape[0] == 0:
+            y_edge, left_band = self._select_left_band(points_base)
+            if y_edge is None or left_band.shape[0] == 0:
                 continue
 
-            grasp_x = float(x_left + float(self.cfg.x_inner_offset))
-            grasp_y = float(np.median(left_band[:, 1]))
+            grasp_x = float(np.median(left_band[:, 0]))
+            # Inward from +Y edge means moving toward -Y.
+            grasp_y = float(y_edge - float(self.cfg.y_inner_offset))
             grasp_z = float(np.median(left_band[:, 2]))
             if self.cfg.fixed_grasp_z is not None:
                 grasp_z = float(self.cfg.fixed_grasp_z)
@@ -190,7 +194,7 @@ class BowlLeftEdgeGraspEstimator:
                     "debug": {
                         "points_in_bbox": int(points_base.shape[0]),
                         "points_in_left_band": int(left_band.shape[0]),
-                        "x_left": float(x_left),
+                        "y_edge": float(y_edge),
                     },
                 }
             )
@@ -261,8 +265,28 @@ def _print_results(results: Sequence[Dict]) -> None:
         )
 
 
+def _parse_manual_bbox_arg(raw: str) -> Dict[str, int]:
+    text = str(raw).strip()
+    parts = [x.strip() for x in text.split(",")]
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError("manual bbox format must be: x1,y1,x2,y2")
+    try:
+        x1, y1, x2, y2 = [int(float(x)) for x in parts]
+    except Exception as exc:
+        raise argparse.ArgumentTypeError(f"manual bbox parse failed: {exc}") from exc
+    if x2 <= x1 or y2 <= y1:
+        raise argparse.ArgumentTypeError("manual bbox requires x2>x1 and y2>y1")
+    return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+
+
 def build_argparser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Bowl left-edge grasp point estimator from YOLO bbox + point cloud")
+    registry = getattr(DetectorWrapper, "_REGISTRY", {}) or {}
+    detector_choices = tuple(sorted(registry.keys())) if registry else ("yolo",)
+    default_detector = "yolo" if "yolo" in detector_choices else detector_choices[0]
+
+    parser = argparse.ArgumentParser(description="Bowl left-edge grasp point estimator from bbox + point cloud")
+    parser.add_argument("--detector", type=str, default=default_detector, choices=detector_choices)
+
     parser.add_argument("--model-path", type=str, default=None, help="YOLO model path")
     parser.add_argument("--conf-thres", type=float, default=0.55, help="YOLO confidence threshold")
     parser.add_argument(
@@ -270,16 +294,42 @@ def build_argparser() -> argparse.ArgumentParser:
         type=str,
         action="append",
         default=None,
-        help="Target class name, can be repeated. Example: --class-name bowl --class-name wan",
+        help="Target class whitelist. Can be repeated. Example: --class-name bowl --class-name wan",
+    )
+    parser.add_argument("--manual-class-name", type=str, default="bowl", help="Class name for manual_bbox detector")
+    parser.add_argument("--manual-confidence", type=float, default=1.0, help="Confidence for manual_bbox detector")
+    parser.add_argument(
+        "--manual-bbox",
+        type=_parse_manual_bbox_arg,
+        default=None,
+        help="Preset bbox for manual_bbox detector: x1,y1,x2,y2",
+    )
+    parser.add_argument(
+        "--manual-no-persist",
+        action="store_true",
+        help="manual_bbox only: do not persist selection (select every frame)",
+    )
+    parser.add_argument(
+        "--manual-window-name",
+        type=str,
+        default="Manual BBox Selector",
+        help="manual_bbox only: OpenCV ROI selection window title",
     )
     parser.add_argument("--point-stride", type=int, default=1)
     parser.add_argument("--depth-z-min", type=float, default=0.05)
     parser.add_argument("--depth-z-max", type=float, default=2.0)
-    parser.add_argument("--z-band-min", type=float, default=None, help="Filter z min in base frame")
-    parser.add_argument("--z-band-max", type=float, default=None, help="Filter z max in base frame")
-    parser.add_argument("--left-percentile", type=float, default=5.0, help="Left boundary percentile on x")
-    parser.add_argument("--x-band-width", type=float, default=0.008, help="x narrow-band width in meters")
-    parser.add_argument("--x-inner-offset", type=float, default=0.005, help="Offset from left boundary inward")
+    parser.add_argument("--z-band-min", type=float, default=0.8, help="Filter z min in base frame")
+    parser.add_argument("--z-band-max", type=float, default=0.88, help="Filter z max in base frame")
+    parser.add_argument(
+        "--left-percentile",
+        type=float,
+        default=5.0,
+        help="Edge percentile from +Y side (left side). 5 means near y_max edge.",
+    )
+    parser.add_argument("--y-band-width", type=float, default=0.008, help="Y narrow-band width in meters")
+    parser.add_argument("--y-inner-offset", type=float, default=0, help="Offset from Y-edge inward")
+    parser.add_argument("--x-band-width", type=float, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--x-inner-offset", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--fixed-grasp-z", type=float, default=None, help="Override z if provided")
     parser.add_argument("--show", action="store_true", help="Show visualization window")
     parser.add_argument("--print-interval", type=float, default=0.5, help="Print interval in seconds")
@@ -291,18 +341,46 @@ def main() -> None:
     from robot.mmk2_controller import MMK2Controller
 
     controller = MMK2Controller()
-    detector = create_detector(
-        "yolo",
-        model_path=args.model_path,
-        post_kwargs={
-            "conf_threshold": float(args.conf_thres),
-            "class_whitelist": None,
-            "top_k": None,
-            "add_center": True,
-        },
-    )
 
-    class_names = args.class_name if args.class_name else ["bowl"]
+    if args.detector == "yolo":
+        detector = create_detector(
+            "yolo",
+            model_path=args.model_path,
+            post_kwargs={
+                "conf_threshold": float(args.conf_thres),
+                "class_whitelist": None,
+                "top_k": None,
+                "add_center": True,
+            },
+        )
+    elif args.detector == "manual_bbox":
+        detector = create_detector(
+            "manual_bbox",
+            class_name=str(args.manual_class_name),
+            confidence=float(args.manual_confidence),
+            default_bbox=args.manual_bbox,
+            persist_selection=not bool(args.manual_no_persist),
+            window_name=str(args.manual_window_name),
+            post_kwargs={
+                "conf_threshold": 0.0,
+                "class_whitelist": None,
+                "top_k": 1,
+                "add_center": True,
+            },
+        )
+    else:
+        detector = create_detector(args.detector)
+
+    if args.class_name:
+        class_names = args.class_name
+    elif args.detector == "manual_bbox":
+        class_names = [str(args.manual_class_name)]
+    else:
+        class_names = ["bowl"]
+
+    y_band_width = float(args.y_band_width if args.x_band_width is None else args.x_band_width)
+    y_inner_offset = float(args.y_inner_offset if args.x_inner_offset is None else args.x_inner_offset)
+
     cfg = LeftEdgeGraspConfig(
         class_whitelist=tuple(class_names) if class_names else None,
         point_stride=max(1, int(args.point_stride)),
@@ -311,8 +389,8 @@ def main() -> None:
         z_band_min=args.z_band_min,
         z_band_max=args.z_band_max,
         left_percentile=float(args.left_percentile),
-        x_band_width=float(args.x_band_width),
-        x_inner_offset=float(args.x_inner_offset),
+        y_band_width=y_band_width,
+        y_inner_offset=y_inner_offset,
         fixed_grasp_z=args.fixed_grasp_z,
     )
     estimator = BowlLeftEdgeGraspEstimator(
@@ -322,8 +400,15 @@ def main() -> None:
     )
 
     last_print_ts = 0.0
+    last_tf_warn_ts = 0.0
+    last_tmat_base_cam = None
     if args.show:
         cv2.namedWindow("Bowl Grasp Points", cv2.WINDOW_NORMAL)
+
+    if args.detector == "manual_bbox":
+        print("manual_bbox enabled: draw ROI on RGB (ENTER/SPACE confirm, ESC cancel).")
+        if args.show:
+            print("Tip: press 'r' in visualization window to reselect bbox.")
 
     print("Running bowl left-edge grasp estimation. Press 'q' to exit.")
     while True:
@@ -331,7 +416,22 @@ def main() -> None:
         if img_head is None or img_depth is None:
             continue
 
-        tmat_base_cam = controller.tmat_headcam2base
+        try:
+            tmat_base_cam = controller.tmat_headcam2base
+            last_tmat_base_cam = tmat_base_cam
+        except Exception as e:
+            if last_tmat_base_cam is None:
+                now = time.time()
+                if now - last_tf_warn_ts >= 1.0:
+                    print(f"[WARN] TF query failed and no cached transform yet: {e}")
+                    last_tf_warn_ts = now
+                continue
+            tmat_base_cam = last_tmat_base_cam
+            now = time.time()
+            if now - last_tf_warn_ts >= 1.0:
+                print(f"[WARN] TF query failed, using last valid transform: {e}")
+                last_tf_warn_ts = now
+
         detections, results = estimator.detect_and_estimate(
             rgb_bgr=img_head,
             depth_mm=img_depth,
@@ -352,8 +452,14 @@ def main() -> None:
                 camera_intrinsic=controller.camera_intrinsic,
             )
             cv2.imshow("Bowl Grasp Points", vis)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
                 break
+            if key == ord("r") and args.detector == "manual_bbox":
+                raw_detector = getattr(detector, "detector", None)
+                if raw_detector is not None and hasattr(raw_detector, "clear_bbox"):
+                    raw_detector.clear_bbox()
+                    print("manual_bbox cleared. Please draw a new ROI.")
 
     if args.show:
         cv2.destroyAllWindows()
