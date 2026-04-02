@@ -1,0 +1,10 @@
+{
+  "class_name": "bowl",
+  "confidence": 1.0,
+  "persist_selection": true,
+  "window_name": "Manual BBox Selector",
+  "show_crosshair": true,
+  "from_center": false,
+  "enable_interactive_select": true,
+  "add_center": true
+}

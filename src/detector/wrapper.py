@@ -1,4 +1,5 @@
 from .aruco import ArucoDetector, ArucoPostProcessor, ArucoVisualizer
+from .manual_bbox import ManualBBoxDetector, ManualBBoxPostProcessor, ManualBBoxVisualizer
 from .yolo import YoloDetector, YoloPostProcessor, YoloVisualizer
 
 
@@ -7,14 +8,17 @@ class DetectorWrapper:
 
     _REGISTRY = {
         "aruco": ArucoDetector,
+        "manual_bbox": ManualBBoxDetector,
         "yolo": YoloDetector,
     }
     _POST_REGISTRY = {
         "aruco": ArucoPostProcessor,
+        "manual_bbox": ManualBBoxPostProcessor,
         "yolo": YoloPostProcessor,
     }
     _VIS_REGISTRY = {
         "aruco": ArucoVisualizer,
+        "manual_bbox": ManualBBoxVisualizer,
         "yolo": YoloVisualizer,
     }
 
