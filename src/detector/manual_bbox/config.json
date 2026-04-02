@@ -6,5 +6,8 @@
   "show_crosshair": true,
   "from_center": false,
   "enable_interactive_select": true,
+  "multi_select_enabled": true,
+  "max_boxes": null,
+  "top_k": null,
   "add_center": true
 }

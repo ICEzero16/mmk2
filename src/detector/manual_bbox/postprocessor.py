@@ -4,9 +4,11 @@ from .config import DEFAULT_MANUAL_BBOX_CONFIG
 class ManualBBoxPostProcessor:
     """手动框后处理：可选类别筛选、置信度筛选、附加中心点。"""
 
-    def __init__(self, conf_threshold=0.0, class_whitelist=None, top_k=1, add_center=None):
+    def __init__(self, conf_threshold=0.0, class_whitelist=None, top_k=None, add_center=None):
         if add_center is None:
             add_center = DEFAULT_MANUAL_BBOX_CONFIG["add_center"]
+        if top_k is None:
+            top_k = DEFAULT_MANUAL_BBOX_CONFIG.get("top_k")
         self.conf_threshold = float(conf_threshold)
         self.class_whitelist = set(class_whitelist) if class_whitelist else None
         self.top_k = top_k

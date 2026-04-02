@@ -18,6 +18,9 @@ def _load_default_manual_bbox_config():
         "show_crosshair": bool(data.get("show_crosshair", True)),
         "from_center": bool(data.get("from_center", False)),
         "enable_interactive_select": bool(data.get("enable_interactive_select", True)),
+        "multi_select_enabled": bool(data.get("multi_select_enabled", True)),
+        "max_boxes": data.get("max_boxes"),
+        "top_k": data.get("top_k"),
         "add_center": bool(data.get("add_center", True)),
     }
 
