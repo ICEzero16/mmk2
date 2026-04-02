@@ -10,6 +10,8 @@ class MMK2Controller:
     def __init__(self):
         self.mmk2 = MMK2RealRobot(ip="192.168.11.200")
         self.tf_provider = None
+        self._tf_source_frame = "head_camera_link"
+        self._tf_target_frame = "base_link"
 
         self.robot_status = "IDLE"
         self.task_in_progress = False
@@ -20,14 +22,19 @@ class MMK2Controller:
         self.click_target_base_position = None
         self.display_height = 360
 
+    def _ensure_tf_provider(self):
+        if self.tf_provider is None:
+            self.reset_node(verbose=False)
+
     # ===== 基础控制能力 =====
-    def reset_node(self):
+    def reset_node(self, verbose=True):
         self.tf_provider = build_tf_provider(
             tf_config=TfProviderConfig.from_env(),
-            source_frame="head_camera_link",
-            target_frame="base_link",
+            source_frame=self._tf_source_frame,
+            target_frame=self._tf_target_frame,
         )
-        print("TF provider reset")
+        if verbose:
+            print("TF provider reset")
 
     def move_by_base(self, direction_str: str, duration: int = 500):
         self.mmk2.control_base_move_by(direction_str=direction_str, duration=duration)
@@ -180,11 +187,19 @@ class MMK2Controller:
     @property
     def tmat_headcam2base(self):
         """获取相机坐标系到基座坐标系的变换矩阵"""
-        self.reset_node()
-        return self.tf_provider.get_transform(
-            target_frame="base_link",
-            source_frame="head_camera_link",
-        )
+        self._ensure_tf_provider()
+        try:
+            return self.tf_provider.get_transform(
+                target_frame=self._tf_target_frame,
+                source_frame=self._tf_source_frame,
+            )
+        except Exception:
+            # Rebuild provider once and retry for transient backend failures.
+            self.reset_node(verbose=False)
+            return self.tf_provider.get_transform(
+                target_frame=self._tf_target_frame,
+                source_frame=self._tf_source_frame,
+            )
 
     @property
     def tmat_base2world(self):
