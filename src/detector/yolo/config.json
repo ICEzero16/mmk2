@@ -1,5 +1,5 @@
 {
-  "model_path": "yolo11x.onnx",
+  "model_path": "yolo26n.pt",
   "conf_threshold": 0.6,
   "class_whitelist": null,
   "top_k": null,
