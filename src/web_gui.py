@@ -15,7 +15,13 @@ import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, request, render_template
 
-from detector import DEFAULT_ARUCO_CONFIG, DEFAULT_YOLO_CONFIG, DetectorWrapper, create_detector
+from detector import (
+    DEFAULT_ARUCO_CONFIG,
+    DEFAULT_MANUAL_BBOX_CONFIG,
+    DEFAULT_YOLO_CONFIG,
+    DetectorWrapper,
+    create_detector,
+)
 from pc import PointCloudConfig, PointCloudWorker
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -256,11 +262,27 @@ class MMK2WebGUI:
             "aruco_dict": self._aruco_dict_id_to_name(aruco_default_id) or aruco_default_id,
             "marker_size": float(DEFAULT_ARUCO_CONFIG.get("marker_size", 0.04)),
         }
+        fallback_manual_bbox = {
+            "class_name": str(DEFAULT_MANUAL_BBOX_CONFIG.get("class_name", "bowl")),
+            "confidence": float(DEFAULT_MANUAL_BBOX_CONFIG.get("confidence", 1.0)),
+            "persist_selection": bool(DEFAULT_MANUAL_BBOX_CONFIG.get("persist_selection", True)),
+            "window_name": str(DEFAULT_MANUAL_BBOX_CONFIG.get("window_name", "Manual BBox Selector")),
+            "show_crosshair": bool(DEFAULT_MANUAL_BBOX_CONFIG.get("show_crosshair", True)),
+            "from_center": bool(DEFAULT_MANUAL_BBOX_CONFIG.get("from_center", False)),
+            "enable_interactive_select": bool(DEFAULT_MANUAL_BBOX_CONFIG.get("enable_interactive_select", True)),
+            "add_center": bool(DEFAULT_MANUAL_BBOX_CONFIG.get("add_center", True)),
+            "default_bbox": None,
+        }
 
-        cfg = {"yolo": dict(fallback_yolo), "aruco": dict(fallback_aruco)}
+        cfg = {
+            "yolo": dict(fallback_yolo),
+            "aruco": dict(fallback_aruco),
+            "manual_bbox": dict(fallback_manual_bbox),
+        }
         json_paths = {
             "yolo": os.path.join(BASE_DIR, "detector", "yolo", "config.json"),
             "aruco": os.path.join(BASE_DIR, "detector", "aruco", "config.json"),
+            "manual_bbox": os.path.join(BASE_DIR, "detector", "manual_bbox", "config.json"),
         }
 
         for name, path in json_paths.items():
@@ -326,6 +348,37 @@ class MMK2WebGUI:
             return False
         return bool(default)
 
+    @staticmethod
+    def _normalize_manual_bbox_value(raw_bbox):
+        if raw_bbox is None:
+            return None
+
+        if isinstance(raw_bbox, dict):
+            if not all(k in raw_bbox for k in ("x1", "y1", "x2", "y2")):
+                raise ValueError("default_bbox must include x1,y1,x2,y2")
+            x1 = int(raw_bbox["x1"])
+            y1 = int(raw_bbox["y1"])
+            x2 = int(raw_bbox["x2"])
+            y2 = int(raw_bbox["y2"])
+        elif isinstance(raw_bbox, (list, tuple)):
+            if len(raw_bbox) != 4:
+                raise ValueError("default_bbox list/tuple must contain 4 values")
+            x1, y1, x2, y2 = [int(v) for v in raw_bbox]
+        elif isinstance(raw_bbox, str):
+            text = raw_bbox.strip()
+            if not text:
+                return None
+            parts = [x.strip() for x in text.split(",")]
+            if len(parts) != 4:
+                raise ValueError("default_bbox string format must be 'x1,y1,x2,y2'")
+            x1, y1, x2, y2 = [int(float(v)) for v in parts]
+        else:
+            raise ValueError("default_bbox must be object, list, tuple, string, or null")
+
+        if x2 <= x1 or y2 <= y1:
+            raise ValueError("default_bbox requires x2>x1 and y2>y1")
+        return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+
     def _normalize_detector_config(self, detector_name: str, config):
         name = str(detector_name or "").strip().lower()
         base = dict(self.detector_default_configs.get(name, {}))
@@ -369,6 +422,29 @@ class MMK2WebGUI:
             base["aruco_dict"] = self._aruco_dict_id_to_name(aruco_id) or aruco_id
             return base
 
+        if name == "manual_bbox":
+            if "class_name" in user_cfg and user_cfg["class_name"] is not None:
+                base["class_name"] = str(user_cfg["class_name"]).strip() or "bowl"
+            if "confidence" in user_cfg and user_cfg["confidence"] is not None:
+                base["confidence"] = float(user_cfg["confidence"])
+            if "persist_selection" in user_cfg:
+                base["persist_selection"] = self._to_bool(user_cfg["persist_selection"], default=True)
+            if "window_name" in user_cfg and user_cfg["window_name"] is not None:
+                base["window_name"] = str(user_cfg["window_name"])
+            if "show_crosshair" in user_cfg:
+                base["show_crosshair"] = self._to_bool(user_cfg["show_crosshair"], default=True)
+            if "from_center" in user_cfg:
+                base["from_center"] = self._to_bool(user_cfg["from_center"], default=False)
+            if "enable_interactive_select" in user_cfg:
+                base["enable_interactive_select"] = self._to_bool(user_cfg["enable_interactive_select"], default=True)
+            if "add_center" in user_cfg:
+                base["add_center"] = self._to_bool(user_cfg["add_center"], default=True)
+            if "default_bbox" in user_cfg:
+                base["default_bbox"] = self._normalize_manual_bbox_value(user_cfg["default_bbox"])
+            else:
+                base["default_bbox"] = self._normalize_manual_bbox_value(base.get("default_bbox"))
+            return base
+
         return base
 
     @staticmethod
@@ -396,6 +472,24 @@ class MMK2WebGUI:
                 "aruco",
                 aruco_dict=aruco_id,
                 post_kwargs={"marker_size": float(normalized_config.get("marker_size", 0.04))},
+            )
+        if name == "manual_bbox":
+            return create_detector(
+                "manual_bbox",
+                class_name=str(normalized_config.get("class_name", "bowl")),
+                confidence=float(normalized_config.get("confidence", 1.0)),
+                persist_selection=bool(normalized_config.get("persist_selection", True)),
+                window_name=str(normalized_config.get("window_name", "Manual BBox Selector")),
+                show_crosshair=bool(normalized_config.get("show_crosshair", True)),
+                from_center=bool(normalized_config.get("from_center", False)),
+                default_bbox=normalized_config.get("default_bbox"),
+                enable_interactive_select=False,
+                post_kwargs={
+                    "conf_threshold": 0.0,
+                    "class_whitelist": None,
+                    "top_k": 1,
+                    "add_center": bool(normalized_config.get("add_center", True)),
+                },
             )
         return create_detector(name)
 
@@ -561,6 +655,66 @@ class MMK2WebGUI:
             self.detector_runtime_instance = detector
         return detector
 
+    def _set_manual_bbox_for_detector(self, detector_key: str, bbox: dict):
+        raw_key = str(detector_key or "").strip()
+        key = raw_key if raw_key else self._ensure_active_detector()
+        normalized_bbox = self._normalize_manual_bbox_value(bbox)
+        if normalized_bbox is None:
+            raise ValueError("manual bbox is empty")
+
+        with self.detector_run_lock:
+            with self.detector_lock:
+                entry = self.detector_cache.get(key)
+                if entry is None:
+                    raise RuntimeError("detector key not found")
+                if str(entry.get("name", "")).strip().lower() != "manual_bbox":
+                    raise RuntimeError("active detector is not manual_bbox")
+
+                cfg = dict(entry.get("config", {}) or {})
+                cfg["default_bbox"] = dict(normalized_bbox)
+                entry["config"] = cfg
+
+                runtime = None
+                if self.detector_runtime_key == key:
+                    runtime = self.detector_runtime_instance
+
+            if runtime is not None:
+                raw_detector = getattr(runtime, "detector", None)
+                if raw_detector is None or not hasattr(raw_detector, "set_bbox"):
+                    raise RuntimeError("manual_bbox runtime does not support set_bbox")
+                ok = raw_detector.set_bbox(normalized_bbox)
+                if not ok:
+                    raise RuntimeError("failed to set manual bbox on runtime detector")
+
+        return key, normalized_bbox
+
+    def _clear_manual_bbox_for_detector(self, detector_key: str):
+        raw_key = str(detector_key or "").strip()
+        key = raw_key if raw_key else self._ensure_active_detector()
+
+        with self.detector_run_lock:
+            with self.detector_lock:
+                entry = self.detector_cache.get(key)
+                if entry is None:
+                    raise RuntimeError("detector key not found")
+                if str(entry.get("name", "")).strip().lower() != "manual_bbox":
+                    raise RuntimeError("active detector is not manual_bbox")
+
+                cfg = dict(entry.get("config", {}) or {})
+                cfg["default_bbox"] = None
+                entry["config"] = cfg
+
+                runtime = None
+                if self.detector_runtime_key == key:
+                    runtime = self.detector_runtime_instance
+
+            if runtime is not None:
+                raw_detector = getattr(runtime, "detector", None)
+                if raw_detector is not None and hasattr(raw_detector, "clear_bbox"):
+                    raw_detector.clear_bbox()
+
+        return key
+
     def _run_detector_on_latest_frame(self, detector_key: str = None):
         snap = self._snapshot_latest_head()
         if snap is None:
@@ -594,6 +748,8 @@ class MMK2WebGUI:
         return {
             "ok": True,
             "frame_id": int(frame_id),
+            "frame_width": int(vis_frame.shape[1]),
+            "frame_height": int(vis_frame.shape[0]),
             "detector": detector_name,
             "display_name": entry.get("display_name", detector_name),
             "detector_key": detector_key,
@@ -892,6 +1048,45 @@ class MMK2WebGUI:
                     "loaded": self._list_loaded_detectors(),
                 }
             )
+
+        @app.route("/api/detector/manual_bbox", methods=["POST"])
+        def api_detector_manual_bbox():
+            data = request.get_json(silent=True) or {}
+            detector_key = str(data.get("key", "")).strip() or None
+            clear_flag = bool(data.get("clear", False))
+
+            try:
+                if clear_flag:
+                    resolved_key = self._clear_manual_bbox_for_detector(detector_key)
+                    entry = self._get_detector_entry(resolved_key)
+                    return jsonify(
+                        {
+                            "ok": True,
+                            "detector_key": resolved_key,
+                            "bbox": None,
+                            "detector_config": None if entry is None else entry.get("config", {}),
+                        }
+                    )
+
+                bbox = data.get("bbox")
+                if bbox is None:
+                    return jsonify({"ok": False, "error": "missing bbox"}), 400
+                resolved_key, normalized_bbox = self._set_manual_bbox_for_detector(detector_key, bbox)
+                entry = self._get_detector_entry(resolved_key)
+                return jsonify(
+                    {
+                        "ok": True,
+                        "detector_key": resolved_key,
+                        "bbox": normalized_bbox,
+                        "detector_config": None if entry is None else entry.get("config", {}),
+                    }
+                )
+            except ValueError as e:
+                return jsonify({"ok": False, "error": str(e)}), 400
+            except RuntimeError as e:
+                return jsonify({"ok": False, "error": str(e)}), 404
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 500
 
         @app.route("/api/detector/run")
         def api_detector_run():
