@@ -21,7 +21,7 @@ class LeftEdgeGraspConfig:
     point_stride: int = 1
     z_band_min: Optional[float] = None
     z_band_max: Optional[float] = None
-    left_percentile: float = 0.0
+    left_percentile: float = 1.0
     y_band_width: float = 0.008
     y_inner_offset: float = 0
     fixed_grasp_z: Optional[float] = None
@@ -310,6 +310,11 @@ def build_argparser() -> argparse.ArgumentParser:
         help="manual_bbox only: do not persist selection (select every frame)",
     )
     parser.add_argument(
+        "--manual-single-select",
+        action="store_true",
+        help="manual_bbox only: select a single ROI instead of multiple ROIs",
+    )
+    parser.add_argument(
         "--manual-window-name",
         type=str,
         default="Manual BBox Selector",
@@ -323,7 +328,7 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--left-percentile",
         type=float,
-        default=5.0,
+        default=1.0,
         help="Edge percentile from +Y side (left side). 5 means near y_max edge.",
     )
     parser.add_argument("--y-band-width", type=float, default=0.008, help="Y narrow-band width in meters")
@@ -360,11 +365,12 @@ def main() -> None:
             confidence=float(args.manual_confidence),
             default_bbox=args.manual_bbox,
             persist_selection=not bool(args.manual_no_persist),
+            multi_select_enabled=not bool(args.manual_single_select),
             window_name=str(args.manual_window_name),
             post_kwargs={
                 "conf_threshold": 0.0,
                 "class_whitelist": None,
-                "top_k": 1,
+                "top_k": None,
                 "add_center": True,
             },
         )
@@ -406,9 +412,11 @@ def main() -> None:
         cv2.namedWindow("Bowl Grasp Points", cv2.WINDOW_NORMAL)
 
     if args.detector == "manual_bbox":
-        print("manual_bbox enabled: draw ROI on RGB (ENTER/SPACE confirm, ESC cancel).")
+        print("manual_bbox enabled: draw ROI(s) on RGB (ENTER/SPACE confirm, ESC cancel).")
+        if not bool(args.manual_single_select):
+            print("Tip: you can draw multiple boxes in one round.")
         if args.show:
-            print("Tip: press 'r' in visualization window to reselect bbox.")
+            print("Tip: press 'r' in visualization window to reselect bbox(es).")
 
     print("Running bowl left-edge grasp estimation. Press 'q' to exit.")
     while True:
@@ -459,7 +467,7 @@ def main() -> None:
                 raw_detector = getattr(detector, "detector", None)
                 if raw_detector is not None and hasattr(raw_detector, "clear_bbox"):
                     raw_detector.clear_bbox()
-                    print("manual_bbox cleared. Please draw a new ROI.")
+                    print("manual_bbox cleared. Please draw new ROI(s).")
 
     if args.show:
         cv2.destroyAllWindows()
