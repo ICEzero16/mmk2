@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "fps": 4.0,
+  "source_frame": "head_camera_link",
+  "target_frame": "base_link",
+  "enforce_base_origin": true,
+  "stride": 6,
+  "depth_scale": 0.001,
+  "z_min": 0.15,
+  "z_max": 3.0,
+  "sample_mode": "hybrid",
+  "voxel_size": 0.03,
+  "feature_ratio": 0.35,
+  "max_points": 25000,
+  "export_raw": false,
+  "raw_max_points": 120000
+}

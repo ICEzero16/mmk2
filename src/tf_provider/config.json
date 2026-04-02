@@ -1,0 +1,22 @@
+{
+  "tf_provider": {
+    "provider": "http"
+  },
+  "http_provider": {
+    "tf_url": "http://127.0.0.1:8765/tf",
+    "timeout_s": 0.8,
+    "cache_ttl_s": 0.2
+  },
+  "ros1_provider": {
+    "timeout_s": 0.3,
+    "cache_ttl_s": 0.1,
+    "buffer_cache_s": 5.0,
+    "node_name": "tf_provider_ros1"
+  },
+  "ros2_provider": {
+    "timeout_s": 0.3,
+    "cache_ttl_s": 0.1,
+    "buffer_cache_s": 5.0,
+    "node_name": "tf_provider_ros2"
+  }
+}
