@@ -5,6 +5,9 @@
   var refreshBtn = document.getElementById("refreshBtn");
   var statusEl = document.getElementById("status");
   var frameEl = document.getElementById("detectorFrame");
+  var manualToolsEl = document.getElementById("manualTools");
+  var manualClearBtn = document.getElementById("manualClearBtn");
+  var manualBBoxOverlayEl = document.getElementById("manualBBoxOverlay");
   var detectionsListEl = document.getElementById("detectionsList");
   var detectorConfigPanel = document.getElementById("detectorConfigPanel");
 
@@ -27,6 +30,13 @@
   var loadedModels = [];
   var activeModelKey = null;
   var defaultDetectorName = "yolo";
+  var latestDetectorName = "";
+
+  var manualDragState = {
+    dragging: false,
+    startPx: null,
+    currentPx: null,
+  };
 
   function setStatus(msg, isErr) {
     statusEl.textContent = msg;
@@ -50,6 +60,161 @@
   function formatBBox(bbox) {
     if (!bbox || typeof bbox !== "object") return "-";
     return "(" + String(bbox.x1) + ", " + String(bbox.y1) + ", " + String(bbox.x2) + ", " + String(bbox.y2) + ")";
+  }
+
+  function getActiveDetectorName() {
+    var active = loadedModels.find(function (item) {
+      return item && item.key === activeModelKey;
+    });
+    if (active && active.name) {
+      return String(active.name);
+    }
+    if (latestDetectorName) {
+      return String(latestDetectorName);
+    }
+    return String(detectorSelect.value || defaultDetectorName || "");
+  }
+
+  function isManualDetectorActive() {
+    return getActiveDetectorName() === "manual_bbox";
+  }
+
+  function updateManualToolsVisibility() {
+    if (!manualToolsEl) return;
+    var visible = isManualDetectorActive();
+    manualToolsEl.style.display = visible ? "inline-flex" : "none";
+    if (!visible) {
+      hideManualOverlay();
+    }
+  }
+
+  function getImageDrawGeometry() {
+    if (!frameEl) return null;
+    var iw = Number(frameEl.naturalWidth || 0);
+    var ih = Number(frameEl.naturalHeight || 0);
+    if (!(iw > 1 && ih > 1)) return null;
+    var rect = frameEl.getBoundingClientRect();
+    if (!(rect.width > 1 && rect.height > 1)) return null;
+
+    var imgAR = iw / ih;
+    var boxAR = rect.width / rect.height;
+    var drawW = 0;
+    var drawH = 0;
+    var offsetX = 0;
+    var offsetY = 0;
+
+    if (imgAR >= boxAR) {
+      drawW = rect.width;
+      drawH = rect.width / imgAR;
+      offsetX = 0;
+      offsetY = (rect.height - drawH) / 2;
+    } else {
+      drawH = rect.height;
+      drawW = rect.height * imgAR;
+      offsetX = (rect.width - drawW) / 2;
+      offsetY = 0;
+    }
+    return {
+      iw: iw,
+      ih: ih,
+      rect: rect,
+      drawW: drawW,
+      drawH: drawH,
+      offsetX: offsetX,
+      offsetY: offsetY,
+    };
+  }
+
+  function pointerToImagePixel(clientX, clientY) {
+    var g = getImageDrawGeometry();
+    if (!g) return null;
+    var x = clientX - g.rect.left - g.offsetX;
+    var y = clientY - g.rect.top - g.offsetY;
+    if (x < 0 || y < 0 || x > g.drawW || y > g.drawH) return null;
+
+    var px = x * g.iw / g.drawW;
+    var py = y * g.ih / g.drawH;
+    return { x: px, y: py };
+  }
+
+  function hideManualOverlay() {
+    if (!manualBBoxOverlayEl) return;
+    manualBBoxOverlayEl.style.display = "none";
+  }
+
+  function renderManualOverlayFromPixels(a, b) {
+    if (!manualBBoxOverlayEl) return;
+    var g = getImageDrawGeometry();
+    if (!g || !a || !b) {
+      hideManualOverlay();
+      return;
+    }
+
+    var x1 = Math.min(a.x, b.x);
+    var y1 = Math.min(a.y, b.y);
+    var x2 = Math.max(a.x, b.x);
+    var y2 = Math.max(a.y, b.y);
+
+    var left = g.offsetX + x1 * g.drawW / g.iw;
+    var top = g.offsetY + y1 * g.drawH / g.ih;
+    var width = Math.max(1, (x2 - x1) * g.drawW / g.iw);
+    var height = Math.max(1, (y2 - y1) * g.drawH / g.ih);
+
+    manualBBoxOverlayEl.style.display = "block";
+    manualBBoxOverlayEl.style.left = String(left) + "px";
+    manualBBoxOverlayEl.style.top = String(top) + "px";
+    manualBBoxOverlayEl.style.width = String(width) + "px";
+    manualBBoxOverlayEl.style.height = String(height) + "px";
+  }
+
+  async function submitManualBBox(bbox) {
+    var body = { bbox: bbox };
+    if (activeModelKey) {
+      body.key = activeModelKey;
+    }
+    var resp = await fetch("/api/detector/manual_bbox?t=" + Date.now(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    var data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || "HTTP " + resp.status);
+    }
+    if (data.detector_key) {
+      activeModelKey = data.detector_key;
+    }
+    if (data.detector_config && typeof data.detector_config === "object") {
+      var active = loadedModels.find(function (x) {
+        return x.key === activeModelKey;
+      });
+      if (active) {
+        active.config = data.detector_config;
+      }
+    }
+    renderLoadedModels();
+    applyActiveModelToEditor();
+  }
+
+  async function clearManualBBox() {
+    var body = { clear: true };
+    if (activeModelKey) {
+      body.key = activeModelKey;
+    }
+    var resp = await fetch("/api/detector/manual_bbox?t=" + Date.now(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    var data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || "HTTP " + resp.status);
+    }
+    if (data.detector_key) {
+      activeModelKey = data.detector_key;
+    }
+    renderLoadedModels();
+    applyActiveModelToEditor();
   }
 
   function renderDetections(detections) {
@@ -215,6 +380,7 @@
       if (data.detector_key) {
         activeModelKey = data.detector_key;
       }
+      latestDetectorName = String(data.detector || "");
       renderDetections(data.detections || []);
       setStatus(
         "detector=" +
@@ -227,10 +393,12 @@
       );
       renderLoadedModels();
       applyActiveModelToEditor();
+      updateManualToolsVisibility();
     } catch (err) {
       var msg = err && err.message ? String(err.message) : String(err);
       if (msg.indexOf("detector key not found") >= 0) {
         activeModelKey = null;
+        latestDetectorName = "";
         try {
           await syncDetectorMeta();
           setStatus("模型已失效，已刷新列表，请重新选择并切换", true);
@@ -275,6 +443,7 @@
     }
     renderLoadedModels();
     applyActiveModelToEditor();
+    updateManualToolsVisibility();
     if (modelNameInput && !String(modelNameInput.value || "").trim()) {
       modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
     }
@@ -328,6 +497,7 @@
     activeModelKey = data.active_key || data.detector_key || null;
     renderLoadedModels();
     applyActiveModelToEditor();
+    updateManualToolsVisibility();
     if (modelNameInput && data.display_name) {
       modelNameInput.value = String(data.display_name);
     }
@@ -353,6 +523,7 @@
     activeModelKey = data.active_key || key;
     renderLoadedModels();
     applyActiveModelToEditor(true);
+    updateManualToolsVisibility();
     setStatus("已切换到所选模型", false);
   }
 
@@ -375,6 +546,7 @@
     activeModelKey = data.active_key || null;
     renderLoadedModels();
     applyActiveModelToEditor();
+    updateManualToolsVisibility();
     if (modelNameInput && !String(modelNameInput.value || "").trim()) {
       modelNameInput.value = suggestModelName(detectorSelect.value || defaultDetectorName);
     }
@@ -387,6 +559,8 @@
     }
     renderDefaultsAndEditor(true);
     renderLoadedModels();
+    updateManualToolsVisibility();
+    hideManualOverlay();
   });
 
   intervalSelect.addEventListener("change", function () {
@@ -434,6 +608,74 @@
     });
   }
 
+  if (frameEl) {
+    frameEl.addEventListener("mousedown", function (ev) {
+      if (ev.button !== 0) return;
+      if (!isManualDetectorActive()) return;
+
+      var p = pointerToImagePixel(ev.clientX, ev.clientY);
+      if (!p) return;
+
+      ev.preventDefault();
+      manualDragState.dragging = true;
+      manualDragState.startPx = p;
+      manualDragState.currentPx = p;
+      renderManualOverlayFromPixels(manualDragState.startPx, manualDragState.currentPx);
+    });
+  }
+
+  window.addEventListener("mousemove", function (ev) {
+    if (!manualDragState.dragging) return;
+    var p = pointerToImagePixel(ev.clientX, ev.clientY);
+    if (!p) return;
+    manualDragState.currentPx = p;
+    renderManualOverlayFromPixels(manualDragState.startPx, manualDragState.currentPx);
+  });
+
+  window.addEventListener("mouseup", async function (ev) {
+    if (!manualDragState.dragging) return;
+    manualDragState.dragging = false;
+
+    var start = manualDragState.startPx;
+    var end = pointerToImagePixel(ev.clientX, ev.clientY) || manualDragState.currentPx;
+    manualDragState.startPx = null;
+    manualDragState.currentPx = null;
+    hideManualOverlay();
+
+    if (!start || !end) return;
+    if (!isManualDetectorActive()) return;
+
+    var x1 = Math.floor(Math.min(start.x, end.x));
+    var y1 = Math.floor(Math.min(start.y, end.y));
+    var x2 = Math.ceil(Math.max(start.x, end.x));
+    var y2 = Math.ceil(Math.max(start.y, end.y));
+    if (x2 - x1 < 2 || y2 - y1 < 2) {
+      setStatus("手动框尺寸过小，请重新拖拽", true);
+      return;
+    }
+
+    try {
+      await submitManualBBox({ x1: x1, y1: y1, x2: x2, y2: y2 });
+      setStatus("manual_bbox 已更新", false);
+      fetchDetections();
+    } catch (err) {
+      setStatus("手动框提交失败: " + (err && err.message ? err.message : String(err)), true);
+    }
+  });
+
+  if (manualClearBtn) {
+    manualClearBtn.addEventListener("click", async function () {
+      try {
+        await clearManualBBox();
+        setStatus("manual_bbox 已清除", false);
+        hideManualOverlay();
+        fetchDetections();
+      } catch (err) {
+        setStatus("清除手动框失败: " + (err && err.message ? err.message : String(err)), true);
+      }
+    });
+  }
+
   toggleBtn.addEventListener("click", function () {
     running = !running;
     toggleBtn.textContent = running ? "暂停" : "继续";
@@ -460,6 +702,7 @@
       renderDefaultsAndEditor(true);
       setStatus("已暂停：请先编辑 JSON 并点击“加载模型”", false);
       updateConfigPanelVisibility();
+      updateManualToolsVisibility();
     } catch (err) {
       setStatus("初始化失败: " + (err && err.message ? err.message : String(err)), true);
     }

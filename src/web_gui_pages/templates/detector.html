@@ -158,6 +158,7 @@
       max-width: 100%;
     }
     .viewer {
+      position: relative;
       border: 1px solid #304660;
       border-radius: 10px;
       overflow: hidden;
@@ -173,6 +174,27 @@
       height: 100%;
       object-fit: contain;
       background: #0a0f15;
+      user-select: none;
+    }
+    .manual-tools {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .manual-hint {
+      color: #9de7c6;
+      font-size: 12px;
+      line-height: 1.3;
+    }
+    #manualBBoxOverlay {
+      position: absolute;
+      display: none;
+      border: 2px dashed #2ee6ba;
+      background: rgba(21, 195, 154, 0.18);
+      pointer-events: none;
+      z-index: 6;
+      border-radius: 2px;
     }
     .detections-wrap {
       background: var(--card);
@@ -246,6 +268,10 @@
         <button id="toggleBtn" type="button">继续</button>
         <button id="refreshBtn" type="button">立即刷新</button>
         <span id="status" class="status">初始化中...</span>
+        <div id="manualTools" class="manual-tools">
+          <button id="manualClearBtn" type="button">清除手动框</button>
+          <span class="manual-hint">manual_bbox: 在图像上拖拽即可画框（松开鼠标提交）</span>
+        </div>
       </div>
       <section id="detectorConfigPanel" class="cfg-grid">
         <div class="cfg-card">
@@ -269,8 +295,9 @@
           </div>
         </div>
       </section>
-      <div class="viewer">
+      <div class="viewer" id="viewerWrap">
         <img id="detectorFrame" alt="detector visualization" />
+        <div id="manualBBoxOverlay"></div>
       </div>
       <div class="detections-wrap">
         <h4 class="detections-title">Detections（居中展示）</h4>
