@@ -221,13 +221,56 @@
     .chassis-base button {
       width: 100%;
     }
+    .danger-card {
+      border-color: #6f2a33;
+      background: linear-gradient(180deg, #291922 0%, #1c1620 100%);
+    }
+    .danger-card h4 {
+      color: #ffd6d6;
+    }
+    .danger-actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .danger-action-btn {
+      background: #4c2329;
+      border-color: #8a3e49;
+    }
+    .danger-confirm-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .danger-pending {
+      font-size: 12px;
+      color: #ffb9b9;
+    }
+    .danger-confirm-btn {
+      background: #8b2f39;
+      border-color: #c95a67;
+      color: #fff2f2;
+    }
+    .danger-cancel-btn {
+      background: #2b3340;
+      border-color: #4f6178;
+    }
+    .danger-note {
+      margin-top: 8px;
+      color: #ffb9b9;
+      font-size: 12px;
+      line-height: 1.35;
+    }
     @media (max-width: 1100px) {
       .wrap { grid-template-columns: 1fr; }
     }
     @media (max-width: 640px) {
       .param-grid, .param-grid.two { grid-template-columns: 1fr; }
       .chassis-layout,
-      .chassis-actions { grid-template-columns: 1fr; }
+      .chassis-actions,
+      .danger-actions { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -357,12 +400,9 @@
           <h4>复位与底盘</h4>
           <div class="chassis-layout">
             <div class="chassis-actions">
-              <button onclick="act('down_all')">Down All</button>
-              <button onclick="act('reset_arms')">Reset Arms</button>
               <button onclick="act('back_left')">Back Left</button>
               <button onclick="act('back_right')">Back Right</button>
               <button onclick="act('reset_spine')">Reset Spine</button>
-              <button class="warn" onclick="act('throw')">Throw</button>
             </div>
             <div class="base-grid chassis-base">
               <button onclick="act('base_f_500')">F 0.5s</button>
@@ -380,6 +420,21 @@
             </div>
           </div>
         </div>
+
+        <div class="card span-2 danger-card">
+          <h4>危险操作（二次确认）</h4>
+          <div class="danger-actions">
+            <button class="danger-action-btn" onclick="queueDangerAction('down_all')">Down All</button>
+            <button class="danger-action-btn" onclick="queueDangerAction('reset_arms')">Reset Arms</button>
+            <button class="danger-action-btn" onclick="queueDangerAction('throw')">Throw</button>
+          </div>
+          <div class="danger-confirm-row">
+            <span id="dangerPendingText" class="danger-pending">未选择危险动作</span>
+            <button id="dangerConfirmBtn" class="danger-confirm-btn" type="button" disabled>确认执行</button>
+            <button id="dangerCancelBtn" class="danger-cancel-btn" type="button" disabled>取消</button>
+          </div>
+          <div class="danger-note">危险动作不会在第一次点击时执行，必须在此区域点击“确认执行”。</div>
+        </div>
       </div>
 
     </section>
@@ -393,9 +448,18 @@ var connStreamEl = $("connStream");
 var connApiEl = $("connApi");
 var connJsEl = $("connJs");
 var jsErrorEl = $("jsError");
+var dangerPendingTextEl = $("dangerPendingText");
+var dangerConfirmBtnEl = $("dangerConfirmBtn");
+var dangerCancelBtnEl = $("dangerCancelBtn");
 
 var lastApiOkTs = 0;
 var lastStreamOkTs = 0;
+var dangerPendingAction = "";
+var dangerActionLabels = {
+  down_all: "Down All",
+  reset_arms: "Reset Arms",
+  throw: "Throw"
+};
 
 function setConn(el, state) {
   if (!el) return;
@@ -583,6 +647,50 @@ function act(action) {
   );
 }
 
+function updateDangerConfirmUI() {
+  var selected = String(dangerPendingAction || "");
+  var label = dangerActionLabels[selected] || selected;
+  if (!selected) {
+    if (dangerPendingTextEl) dangerPendingTextEl.textContent = "未选择危险动作";
+    if (dangerConfirmBtnEl) dangerConfirmBtnEl.disabled = true;
+    if (dangerCancelBtnEl) dangerCancelBtnEl.disabled = true;
+    return;
+  }
+  if (dangerPendingTextEl) dangerPendingTextEl.textContent = "待确认: " + label;
+  if (dangerConfirmBtnEl) dangerConfirmBtnEl.disabled = false;
+  if (dangerCancelBtnEl) dangerCancelBtnEl.disabled = false;
+}
+
+function queueDangerAction(action) {
+  var key = String(action || "").trim();
+  if (!dangerActionLabels[key]) {
+    setStatus("未知危险动作: " + key, true);
+    return;
+  }
+  dangerPendingAction = key;
+  updateDangerConfirmUI();
+  setStatus("危险动作待确认: " + dangerActionLabels[key]);
+}
+
+function cancelDangerAction() {
+  if (!dangerPendingAction) return;
+  dangerPendingAction = "";
+  updateDangerConfirmUI();
+  setStatus("已取消危险动作");
+}
+
+function confirmDangerAction() {
+  var key = String(dangerPendingAction || "");
+  if (!key) {
+    setStatus("请先选择危险动作", true);
+    return;
+  }
+  dangerPendingAction = "";
+  updateDangerConfirmUI();
+  setStatus("已确认，提交危险动作: " + dangerActionLabels[key], true);
+  act(key);
+}
+
 function pollState() {
   fetchJSON(
     "/api/state",
@@ -665,6 +773,14 @@ setInterval(pollConnHealth, 1000);
 pollState();
 pollLogs();
 pollStreamHealth();
+updateDangerConfirmUI();
+
+if (dangerConfirmBtnEl && dangerConfirmBtnEl.addEventListener) {
+  dangerConfirmBtnEl.addEventListener("click", confirmDangerAction);
+}
+if (dangerCancelBtnEl && dangerCancelBtnEl.addEventListener) {
+  dangerCancelBtnEl.addEventListener("click", cancelDangerAction);
+}
 </script>
 </body>
 </html>
