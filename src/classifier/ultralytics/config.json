@@ -1,0 +1,6 @@
+{
+  "model_path": "yolo26n-cls.pt",
+  "conf_threshold": 0.0,
+  "class_whitelist": null,
+  "top_k": 5
+}
