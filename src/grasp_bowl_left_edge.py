@@ -217,6 +217,156 @@ class BowlLeftEdgeGraspEstimator:
         )
         return detections, results
 
+    @classmethod
+    def from_controller(
+        cls,
+        controller,
+        detector=None,
+        config: Optional[LeftEdgeGraspConfig] = None,
+        detector_name: str = "yolo",
+        model_path: Optional[str] = None,
+        conf_thres: float = 0.55,
+        class_names: Optional[Sequence[str]] = None,
+    ) -> "BowlLeftEdgeGraspEstimator":
+        if detector is None:
+            if detector_name == "yolo":
+                detector = create_detector(
+                    "yolo",
+                    model_path=model_path,
+                    post_kwargs={
+                        "conf_threshold": float(conf_thres),
+                        "class_whitelist": None,
+                        "top_k": None,
+                        "add_center": True,
+                    },
+                )
+            else:
+                detector = create_detector(detector_name)
+
+        if config is None and class_names is not None:
+            config = LeftEdgeGraspConfig(
+                class_whitelist=tuple(class_names) if class_names else None,
+            )
+
+        return cls(
+            detector=detector,
+            camera_intrinsic=controller.camera_intrinsic,
+            config=config,
+        )
+
+    def average_points_in_n_frames(
+        self,
+        controller,
+        n_frames: int = 5,
+        iou_thres: float = 0.1,
+    ) -> List[List[Dict[str, float]]]:
+        frame_count = max(1, int(n_frames))
+        n_frames_results: List[List[Dict]] = []
+        last_tf_warn_ts = 0.0
+        last_tmat_base_cam = None
+
+        for _ in range(frame_count):
+            img_head, img_depth, _, _ = next(controller.mmk2.camera)
+            if img_head is None or img_depth is None:
+                continue
+
+            try:
+                tmat_base_cam = controller.tmat_headcam2base
+                last_tmat_base_cam = tmat_base_cam
+            except Exception as e:
+                if last_tmat_base_cam is None:
+                    now = time.time()
+                    if now - last_tf_warn_ts >= 1.0:
+                        print(f"[WARN] TF query failed and no cached transform yet: {e}")
+                        last_tf_warn_ts = now
+                    continue
+                tmat_base_cam = last_tmat_base_cam
+                now = time.time()
+                if now - last_tf_warn_ts >= 1.0:
+                    print(f"[WARN] TF query failed, using last valid transform: {e}")
+                    last_tf_warn_ts = now
+
+            _, results = self.detect_and_estimate(
+                rgb_bgr=img_head,
+                depth_mm=img_depth,
+                tmat_base_cam=tmat_base_cam,
+            )
+            if results:
+                n_frames_results.append(results)
+
+        if not n_frames_results:
+            return []
+
+        base_results = n_frames_results[0]
+        final_points: List[List[Dict[str, float]]] = [[item["grasp_point_base"]] for item in base_results]
+        for cur_frame_results in n_frames_results[1:]:
+            for idxresult, result in enumerate(base_results):
+                best_iou = 0.0
+                best_match = None
+                for candidate in cur_frame_results:
+                    iou = _cal_iou(result["bbox"], candidate["bbox"])
+                    if iou > best_iou:
+                        best_iou = iou
+                        best_match = candidate
+
+                if best_match is not None and best_iou > float(iou_thres):
+                    final_points[idxresult].append(best_match["grasp_point_base"])
+
+        return final_points
+
+    def estimate_averaged_grasp_point(
+        self,
+        controller,
+        n_frames: int = 5,
+        target_idx: int = 0,
+        iou_thres: float = 0.1,
+    ) -> Optional[Dict[str, float]]:
+        final_points = self.average_points_in_n_frames(
+            controller=controller,
+            n_frames=n_frames,
+            iou_thres=iou_thres,
+        )
+        if not final_points or target_idx < 0 or target_idx >= len(final_points) or not final_points[target_idx]:
+            return None
+
+        cur_point = np.mean(
+            [np.array([p["X"], p["Y"], p["Z"]], dtype=np.float64) for p in final_points[target_idx]],
+            axis=0,
+        )
+        return {
+            "X": float(cur_point[0]),
+            "Y": float(cur_point[1]),
+            "Z": float(cur_point[2]),
+        }
+
+    @classmethod
+    def estimate_averaged_grasp_point_once(
+        cls,
+        controller,
+        n_frames: int = 5,
+        target_idx: int = 0,
+        iou_thres: float = 0.1,
+        detector_name: str = "yolo",
+        model_path: Optional[str] = None,
+        conf_thres: float = 0.55,
+        class_names: Optional[Sequence[str]] = None,
+    ) -> Optional[Dict[str, float]]:
+        estimator = cls.from_controller(
+            controller=controller,
+            detector=None,
+            config=None,
+            detector_name=detector_name,
+            model_path=model_path,
+            conf_thres=conf_thres,
+            class_names=class_names,
+        )
+        return estimator.estimate_averaged_grasp_point(
+            controller=controller,
+            n_frames=n_frames,
+            target_idx=target_idx,
+            iou_thres=iou_thres,
+        )
+
 
 def _draw_results(
     frame_bgr: np.ndarray,
@@ -318,53 +468,8 @@ def _cal_iou(boxA: Dict[str, int], boxB: Dict[str, int]) -> float:
     iou = interArea / float(boxAArea + boxBArea - interArea)
     return iou
 
-def average_points_in_n_frames(estimator, controller, n_frames: int = 1) -> Tuple[float, float, float]:
-
-    n_frames_results = []
-    for i in range(n_frames):
-        img_head, img_depth, _, _ = next(controller.mmk2.camera)
-        if img_head is None or img_depth is None:
-            continue
-
-        try:
-            tmat_base_cam = controller.tmat_headcam2base
-            last_tmat_base_cam = tmat_base_cam
-        except Exception as e:
-            if last_tmat_base_cam is None:
-                now = time.time()
-                if now - last_tf_warn_ts >= 1.0:
-                    print(f"[WARN] TF query failed and no cached transform yet: {e}")
-                    last_tf_warn_ts = now
-                continue
-            tmat_base_cam = last_tmat_base_cam
-            now = time.time()
-            if now - last_tf_warn_ts >= 1.0:
-                print(f"[WARN] TF query failed, using last valid transform: {e}")
-                last_tf_warn_ts = now
-
-        detections, results = estimator.detect_and_estimate(
-            rgb_bgr=img_head,
-            depth_mm=img_depth,
-            tmat_base_cam=tmat_base_cam,
-        )
-        if results:
-            n_frames_results.append(results)
-
-    final_points = [[item["grasp_point_base"]] for item in n_frames_results[0]]
-    for _, cur_frame_results in enumerate(n_frames_results[1:]):
-        for idxresult, result in enumerate(n_frames_results[0]):
-            best_iou = 0.0
-            best_match = None
-            for candidate in cur_frame_results:
-                iou = _cal_iou(result["bbox"], candidate["bbox"])
-                if iou > best_iou:
-                    best_iou = iou
-                    best_match = candidate
-
-            if best_match is not None and best_iou > 0.1:
-                final_points[idxresult].append(best_match["grasp_point_base"])
-    
-    return final_points
+def average_points_in_n_frames(estimator, controller, n_frames: int = 1) -> List[List[Dict[str, float]]]:
+    return estimator.average_points_in_n_frames(controller=controller, n_frames=n_frames)
 
 
 def _cal_cluster_distances(points: List[Dict[str, float]]) -> np.ndarray:
@@ -421,21 +526,23 @@ def main() -> None:
     )
 
     last_print_ts = 0.0
-    last_tf_warn_ts = 0.0
-    last_tmat_base_cam = None
     if args.show:
         cv2.namedWindow("Bowl Grasp Points", cv2.WINDOW_NORMAL)
 
 
     print("Running bowl left-edge grasp estimation. Press 'q' to exit.")
     while True:
-        final_points = average_points_in_n_frames(estimator, controller, n_frames=5)
-        # for idx, final_point_set in enumerate(final_points):
-        #     print(f"Cluster distances for frame {idx}:")
-        #     print(_cal_cluster_distances(final_point_set))
-        cur_point = np.mean([np.array([p["X"], p["Y"], p["Z"]]) for p in final_points[0]], axis=0)
-        cur_target_pose = {"X": cur_point[0], "Y": cur_point[1], "Z": cur_point[2]}
-        print(f"Final averaged grasp point: X={cur_point[0]:.4f}, Y={cur_point[1]:.4f}, Z={cur_point[2]:.4f}")
+        cur_target_pose = estimator.estimate_averaged_grasp_point(controller=controller, n_frames=5, target_idx=0)
+        if cur_target_pose is None:
+            now = time.time()
+            if now - last_print_ts >= max(0.05, float(args.print_interval)):
+                print("No valid averaged grasp point.")
+                last_print_ts = now
+            continue
+        print(
+            f"Final averaged grasp point: X={cur_target_pose['X']:.4f}, "
+            f"Y={cur_target_pose['Y']:.4f}, Z={cur_target_pose['Z']:.4f}"
+        )
         final_result = [{"grasp_point_base": cur_target_pose}]
 
         img_head, img_depth, _, _ = next(controller.mmk2.camera)
