@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cook 0413 | 相机直播</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+
+  <main class="page page-camera">
+    <header class="camera-top glass-card">
+      <div>
+        <p class="hero-kicker">Live Camera</p>
+        <h1 id="dishTitle">等待选择菜品</h1>
+        <p id="ingredientLine" class="hero-sub">原材料: -</p>
+      </div>
+      <div class="top-actions">
+        <span id="cameraMode" class="pill">相机状态: 初始化中</span>
+        <button id="stopBtn" class="btn btn-danger" type="button">停止当前任务</button>
+        <a class="btn btn-ghost" href="/">返回选菜页</a>
+      </div>
+    </header>
+
+    <section class="camera-layout">
+      <article class="glass-card stream-panel">
+        <div class="panel-head">
+          <h2>机器人实时画面</h2>
+          <span id="cookStateTag" class="pill">任务状态: 未开始</span>
+        </div>
+        <div class="stream-shell">
+          <img id="streamImage" src="/api/stream.mjpg" alt="机器人相机实时画面" />
+        </div>
+      </article>
+
+      <aside class="glass-card side-panel">
+        <h2>运行日志</h2>
+        <div id="logBox" class="log-box"></div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="/static/camera.js"></script>
+</body>
+</html>

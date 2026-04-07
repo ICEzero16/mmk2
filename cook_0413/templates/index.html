@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cook 0413 | 选菜</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+
+  <main class="page page-index">
+    <section class="hero-card glass-card">
+      <p class="hero-kicker">MMK2 Cooking Robot Demo</p>
+      <h1>请选择要展示的菜品</h1>
+      <p class="hero-sub">鼠标悬停卡片可查看原材料，点击后直接跳转机器人相机直播界面（演示模式不执行做菜）。</p>
+      <div id="globalMessage" class="message-bar" aria-live="polite"></div>
+    </section>
+
+    <section>
+      <div id="dishGrid" class="dish-grid"></div>
+    </section>
+  </main>
+
+  <script src="/static/index.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="#f8fcff"/>
+      <stop offset="100%" stop-color="#dff0ff"/>
+    </linearGradient>
+    <radialGradient id="plate" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#edf6ff"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#7eaad1" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+  <rect width="640" height="480" rx="26" fill="url(#bg)"/>
+  <ellipse cx="320" cy="250" rx="236" ry="148" fill="#c8dff3" opacity="0.42"/>
+  <ellipse cx="320" cy="236" rx="226" ry="136" fill="url(#plate)" stroke="#b8d5ee" stroke-width="6" filter="url(#shadow)"/>
+
+  <g stroke-linecap="round" stroke-width="14" opacity="0.95">
+    <path d="M196 242 C264 206, 335 210, 440 250" stroke="#6ab476"/>
+    <path d="M210 272 C274 238, 352 244, 446 284" stroke="#5ea66d"/>
+    <path d="M214 301 C286 266, 368 274, 446 316" stroke="#78bf86"/>
+    <path d="M199 216 C276 180, 365 188, 448 227" stroke="#67ae73"/>
+  </g>
+
+  <g stroke-linecap="round" stroke-width="12" opacity="0.86">
+    <path d="M220 228 C290 203, 370 206, 428 238" stroke="#d95758"/>
+    <path d="M228 291 C296 265, 373 271, 432 304" stroke="#c6494c"/>
+  </g>
+
+  <g fill="#fdf8ef" stroke="#e1d3be" stroke-width="3">
+    <ellipse cx="256" cy="212" rx="13" ry="9"/>
+    <ellipse cx="356" cy="225" rx="13" ry="9"/>
+    <ellipse cx="406" cy="289" rx="11" ry="8"/>
+    <ellipse cx="300" cy="308" rx="11" ry="8"/>
+  </g>
+</svg>
