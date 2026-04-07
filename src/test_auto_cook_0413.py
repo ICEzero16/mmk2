@@ -1,0 +1,345 @@
+import argparse
+import os
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+import cv2
+import numpy as np
+
+from classifier import create_classifier
+from detector import create_detector
+from grasp_bowl_left_edge import BowlLeftEdgeGraspEstimator, _project_base_point_to_pixel
+from robot.mmk2_controller import MMK2Controller
+
+
+def _parse_str_list(text: str) -> List[str]:
+    parts = [x.strip() for x in str(text).split(",") if x.strip()]
+    return parts
+
+
+def _parse_point3(text: str) -> List[float]:
+    vals = [x.strip() for x in str(text).split(",") if x.strip()]
+    if len(vals) != 3:
+        raise ValueError("point must be in format: x,y,theta")
+    return [float(vals[0]), float(vals[1]), float(vals[2])]
+
+
+def _draw_detect_results_once(
+    controller,
+    selected_results_by_name: Dict[str, Dict[str, Any]],
+) -> None:
+    camera_data = next(controller.mmk2.camera)
+    if camera_data is None:
+        return
+    img_head, _, _, _ = camera_data
+    if img_head is None:
+        return
+
+    vis = img_head.copy()
+    try:
+        tmat_base_cam = controller.tmat_headcam2base
+    except Exception:
+        tmat_base_cam = None
+
+    for ingredient_name, item in selected_results_by_name.items():
+        bbox = item.get("bbox", {})
+        x1 = int(bbox.get("x1", 0))
+        y1 = int(bbox.get("y1", 0))
+        x2 = int(bbox.get("x2", 0))
+        y2 = int(bbox.get("y2", 0))
+        cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 255), 2)
+
+        label = str(item.get("class", ""))
+        cls_info = item.get("classifier", {})
+        top1_cls = cls_info.get("top1_class")
+        top1_conf = cls_info.get("top1_confidence")
+        if top1_cls is not None:
+            label = str(top1_cls)
+            if top1_conf is not None:
+                label = f"{label} {float(top1_conf):.2f}"
+
+        cv2.putText(
+            vis,
+            f"name={ingredient_name} {label}",
+            (x1, max(18, y1 - 8)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+
+        if tmat_base_cam is not None:
+            p = item.get("grasp_point_base", {})
+            if all(k in p for k in ("X", "Y", "Z")):
+                point_base = np.array([p["X"], p["Y"], p["Z"]], dtype=np.float64)
+                uv = _project_base_point_to_pixel(point_base, tmat_base_cam, controller.camera_intrinsic)
+                if uv is not None:
+                    u, v = uv
+                    if 0 <= u < vis.shape[1] and 0 <= v < vis.shape[0]:
+                        cv2.circle(vis, (u, v), 6, (0, 0, 255), -1)
+
+    cv2.imshow("Detect Once (0413)", vis)
+    cv2.waitKey(1)
+
+
+def detect_target_positions_once(
+    controller,
+    estimator: BowlLeftEdgeGraspEstimator,
+    detector_class_name: str,
+    ingredient_names: Optional[List[str]] = None,
+    n_frames: int = 5,
+    display: bool = False,
+) -> Dict[str, Dict[str, float]]:
+    """
+    使用 BowlLeftEdgeGraspEstimator + classifier 检测单次目标并返回 base 坐标:
+    {ingredient_name: {"X": x, "Y": y, "Z": z}}
+    """
+    target_positions: Dict[str, Dict[str, float]] = {}
+    selected_results_by_name: Dict[str, Dict[str, Any]] = {}
+
+    if ingredient_names is None:
+        raw_results = estimator.estimate_averaged_grasp_points_with_classifier(
+            detector_class_name=detector_class_name,
+            classifier_target_class_name=None,
+            n_frames=n_frames,
+            select_top_k=5,
+        )
+        for idx, item in enumerate(raw_results):
+            p = item.get("grasp_point_base", {})
+            if all(k in p for k in ("X", "Y", "Z")):
+                key_name = f"item_{idx}"
+                target_positions[key_name] = {
+                    "X": float(p["X"]),
+                    "Y": float(p["Y"]),
+                    "Z": float(p["Z"]),
+                }
+                selected_results_by_name[key_name] = item
+        if display and selected_results_by_name:
+            _draw_detect_results_once(controller, selected_results_by_name)
+        return target_positions
+
+    # 按食材名逐个检测（每个食材一个碗）
+    for ingredient_name in ingredient_names:
+        target_cls = str(ingredient_name)
+        if not target_cls:
+            continue
+
+        results = estimator.estimate_averaged_grasp_points_with_classifier(
+            detector_class_name=detector_class_name,
+            classifier_target_class_name=target_cls,
+            n_frames=n_frames,
+            select_top_k=1,
+        )
+        if not results:
+            continue
+
+        item = results[0]
+        p = item.get("grasp_point_base", {})
+        if not all(k in p for k in ("X", "Y", "Z")):
+            continue
+
+        target_positions[str(ingredient_name)] = {
+            "X": float(p["X"]),
+            "Y": float(p["Y"]),
+            "Z": float(p["Z"]),
+        }
+        selected_results_by_name[str(ingredient_name)] = item
+
+    if display and selected_results_by_name:
+        _draw_detect_results_once(controller, selected_results_by_name)
+
+    return target_positions
+
+
+def bowl_to_cooker_and_back(
+    controller,
+    estimator: BowlLeftEdgeGraspEstimator,
+    bowl_world_pose,
+    ingredient_name: str,
+    detector_class_name: str,
+    detect_n_frames: int,
+):
+    arm_type = "left_arm"
+    grasp_angle = {"x": 0.0, "y": 90.0, "z": 0.0}
+
+    bowl_medium_world_y = bowl_world_pose[1] - 0.13
+    bowl_medium_world_x = grasp_x
+
+    print("BOWL WORLD POSE:", bowl_world_pose, "INGREDIENT:", ingredient_name)
+    print(bowl_medium_world_x, bowl_medium_world_y)
+
+    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])
+    time.sleep(2)
+
+    print("BOWL WORLD POSE:", bowl_world_pose, "INGREDIENT:", ingredient_name)
+    time.sleep(2)
+
+    current_detected = detect_target_positions_once(
+        controller=controller,
+        estimator=estimator,
+        detector_class_name=detector_class_name,
+        ingredient_names=[ingredient_name],
+        n_frames=detect_n_frames,
+        display=False,
+    )
+    if ingredient_name not in current_detected:
+        print(f"[WARN] 未找到食材 {ingredient_name} 的位置，跳过该食材。")
+        return False
+    current_bowl_pose = current_detected[ingredient_name]
+
+    controller.grasp_single_target(
+        target_pose=current_bowl_pose,
+        arm_type="left_arm",
+        angle_deg_dict=grasp_angle,
+        gripper_val=0.01,
+    )
+
+    print("[INFO] GRASP DONE")
+    controller.mmk2.set_robot_spine(-0.13)
+    controller.set_head_pose(0.0, 0.0)
+    controller.mmk2.back_arm(arm_type="left_arm")
+    # controller.move_by_base("backward", duration=500)
+    time.sleep(1)
+
+    controller.move_to(cooker_point)
+
+    controller.mmk2.set_robot_spine(0.08)
+    controller.mmk2.pour_low()
+    time.sleep(1)
+    controller.mmk2.pour_rotate()
+    time.sleep(3)
+    controller.mmk2.back_arm(arm_type="left_arm")
+    controller.move_by_base("backward", duration=1000)
+    time.sleep(2)
+
+    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])
+    controller.set_head_pose(0, -1.08)
+
+
+    place_pose = {
+        "X": current_bowl_pose["X"] + 0.03,
+        "Y": current_bowl_pose["Y"] - 0.03,
+        "Z": current_bowl_pose["Z"] - 0.08,
+    }
+    controller.place_single_target(place_pose, arm_type, grasp_angle, gripper_val=1.0)
+    return True
+
+
+def build_argparser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Auto cook flow with new bowl detector/classifier pipeline.")
+    parser.add_argument("--detector-model-path", type=str, default="models/best.pt")
+    parser.add_argument("--detector-conf-thres", type=float, default=0.55)
+    parser.add_argument("--detector-class-name", type=str, default="bowl")
+    parser.add_argument("--classifier-model-path", type=str, default="models/best_cls.pt")
+    parser.add_argument(
+        "--ingredients",
+        type=str,
+        default="garlic,potato, greenPepper",
+        help="Comma separated ingredient list. Example: potato,garlic,pepper",
+    )
+    parser.add_argument(
+        "--detect-n-frames", type=int, default=5
+    )
+    parser.add_argument("--display-detect", action="store_true")
+    parser.add_argument("--table-point", type=str, default="0.0, 0.0, 0.0")
+    parser.add_argument("--cooker-point", type=str, default="-0.6141756739276839, 0.00201960340826313, 3.1165908581289434")
+    parser.add_argument("--grasp-x", type=float, default=0.00)
+    return parser
+
+
+if __name__ == "__main__":
+    # exit(0)
+    args = build_argparser().parse_args()
+
+    table_point = _parse_point3(args.table_point)
+    cooker_point = _parse_point3(args.cooker_point)
+    ingredient_names = _parse_str_list(args.ingredients)
+    grasp_x = float(args.grasp_x)
+
+    controller = MMK2Controller()
+
+    detector = create_detector(
+        "yolo",
+        model_path=args.detector_model_path,
+        post_kwargs={
+            "conf_threshold": float(args.detector_conf_thres),
+            "class_whitelist": None,
+            "top_k": None,
+            "add_center": True,
+        },
+    )
+    classifier = None
+    if args.classifier_model_path:
+        classifier = create_classifier(
+            "ultralytics",
+            model_path=args.classifier_model_path,
+            post_kwargs={
+                "conf_threshold": 0.0,
+                "class_whitelist": None,
+                "top_k": None,
+            },
+        )
+    estimator = BowlLeftEdgeGraspEstimator.from_controller(
+        controller=controller,
+        detector=detector,
+        classifier=classifier,
+        class_names=None,
+    )
+
+    controller.mmk2.reset_start("all_arm")
+    controller.set_head_pose(0, -1.08)
+    controller.mmk2.set_robot_spine(0)
+    time.sleep(1)
+
+    controller.move_to(table_point)
+    time.sleep(1)
+
+    done_status_list = [0] * len(ingredient_names)
+    filted_target_positions = detect_target_positions_once(
+        controller=controller,
+        estimator=estimator,
+        detector_class_name=args.detector_class_name,
+        ingredient_names=ingredient_names,
+        n_frames=max(1, int(args.detect_n_frames)),
+        display=bool(args.display_detect),
+    )
+    tmat_base2world = controller.tmat_base2world
+    weight_results = []
+
+    for idx in range(len(ingredient_names)):
+        ingredient_name = ingredient_names[idx]
+        current_target_position = filted_target_positions.get(ingredient_name, None)
+
+        if current_target_position is None:
+            print(f"[WARN] 初次检测未找到食材 {ingredient_name}，跳过该食材。")
+            continue
+
+        current_target_world_position = (
+            tmat_base2world
+            @ np.array(
+                [
+                    current_target_position["X"],
+                    current_target_position["Y"],
+                    current_target_position["Z"],
+                    1.0,
+                ]
+            )
+        )[:3]
+
+        print(f"找到食材 {ingredient_name} 的碗")
+
+        success = bowl_to_cooker_and_back(
+            controller=controller,
+            estimator=estimator,
+            bowl_world_pose=current_target_world_position,
+            ingredient_name=ingredient_name,
+            detector_class_name=args.detector_class_name,
+            detect_n_frames=max(1, int(args.detect_n_frames)),
+        )
+        if not success:
+            continue
+
+        done_status_list[idx] = 1
+

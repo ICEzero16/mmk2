@@ -3,7 +3,7 @@
 import argparse
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -19,8 +19,8 @@ class LeftEdgeGraspConfig:
     depth_z_min: float = 0.05
     depth_z_max: float = 2.0
     point_stride: int = 1
-    z_band_min: Optional[float] = None
-    z_band_max: Optional[float] = None
+    z_band_min: Optional[float] = 0.8
+    z_band_max: Optional[float] = 0.88
     left_percentile: float = 1.0
     y_band_width: float = 0.008
     y_inner_offset: float = 0
@@ -75,9 +75,13 @@ class BowlLeftEdgeGraspEstimator:
         self,
         detector,
         camera_intrinsic: np.ndarray,
+        controller,
         config: Optional[LeftEdgeGraspConfig] = None,
+        classifier=None,
     ):
         self.detector = detector
+        self.classifier = classifier
+        self.controller = controller
         self.camera_intrinsic = np.array(camera_intrinsic, dtype=np.float64)
         self.cfg = config or LeftEdgeGraspConfig()
         self.class_whitelist = set(self.cfg.class_whitelist) if self.cfg.class_whitelist else None
@@ -153,11 +157,17 @@ class BowlLeftEdgeGraspEstimator:
         depth_mm: np.ndarray,
         detections: Sequence[Dict],
         tmat_base_cam: np.ndarray,
+        class_whitelist: Optional[Sequence[str]] = None,
     ) -> List[Dict]:
+        if class_whitelist is None:
+            active_whitelist = self.class_whitelist
+        else:
+            active_whitelist = set(class_whitelist) if class_whitelist else None
+
         results: List[Dict] = []
         for det in detections:
             obj_cls = str(det.get("class", ""))
-            if self.class_whitelist is not None and obj_cls not in self.class_whitelist:
+            if active_whitelist is not None and obj_cls not in active_whitelist:
                 continue
 
             bbox = det.get("bbox")
@@ -207,6 +217,7 @@ class BowlLeftEdgeGraspEstimator:
         rgb_bgr: np.ndarray,
         depth_mm: np.ndarray,
         tmat_base_cam: np.ndarray,
+        class_whitelist: Optional[Sequence[str]] = None,
     ) -> Tuple[List[Dict], List[Dict]]:
         detections = self.detector.detect_and_postprocess(rgb_bgr)
         results = self.estimate_from_detections(
@@ -214,6 +225,7 @@ class BowlLeftEdgeGraspEstimator:
             depth_mm=depth_mm,
             detections=detections,
             tmat_base_cam=tmat_base_cam,
+            class_whitelist=class_whitelist,
         )
         return detections, results
 
@@ -222,11 +234,15 @@ class BowlLeftEdgeGraspEstimator:
         cls,
         controller,
         detector=None,
+        classifier=None,
         config: Optional[LeftEdgeGraspConfig] = None,
         detector_name: str = "yolo",
         model_path: Optional[str] = None,
         conf_thres: float = 0.55,
         class_names: Optional[Sequence[str]] = None,
+        classifier_name: str = "ultralytics",
+        classifier_model_path: Optional[str] = None,
+        classifier_post_kwargs: Optional[Dict[str, Any]] = None,
     ) -> "BowlLeftEdgeGraspEstimator":
         if detector is None:
             if detector_name == "yolo":
@@ -248,18 +264,27 @@ class BowlLeftEdgeGraspEstimator:
                 class_whitelist=tuple(class_names) if class_names else None,
             )
 
+        if classifier is None and classifier_model_path:
+            classifier = cls.create_classifier(
+                classifier_pt_path=classifier_model_path,
+                classifier_name=classifier_name,
+                post_kwargs=classifier_post_kwargs,
+            )
+
         return cls(
             detector=detector,
             camera_intrinsic=controller.camera_intrinsic,
             config=config,
+            classifier=classifier,
+            controller=controller,
         )
 
     def average_points_in_n_frames(
         self,
-        controller,
         n_frames: int = 5,
         iou_thres: float = 0.1,
     ) -> List[List[Dict[str, float]]]:
+        controller = self.controller
         frame_count = max(1, int(n_frames))
         n_frames_results: List[List[Dict]] = []
         last_tf_warn_ts = 0.0
@@ -316,13 +341,11 @@ class BowlLeftEdgeGraspEstimator:
 
     def estimate_averaged_grasp_point(
         self,
-        controller,
         n_frames: int = 5,
         target_idx: int = 0,
         iou_thres: float = 0.1,
     ) -> Optional[Dict[str, float]]:
         final_points = self.average_points_in_n_frames(
-            controller=controller,
             n_frames=n_frames,
             iou_thres=iou_thres,
         )
@@ -338,6 +361,203 @@ class BowlLeftEdgeGraspEstimator:
             "Y": float(cur_point[1]),
             "Z": float(cur_point[2]),
         }
+
+    def estimate_averaged_grasp_points_with_classifier(
+        self,
+        detector_class_name: str,
+        classifier=None,
+        classifier_pt_path: Optional[str] = None,
+        classifier_target_class_name: Optional[str] = None,
+        n_frames: int = 5,
+        iou_thres: float = 0.1,
+        select_top_k: Optional[int] = 1,
+        classifier_name: str = "ultralytics",
+    ) -> List[Dict[str, Any]]:
+        controller = self.controller
+        target_detector_class = str(detector_class_name).strip()
+        if not target_detector_class:
+            return []
+
+        frame_count = max(1, int(n_frames))
+        iou_threshold = float(iou_thres)
+        target_detector_class_lower = target_detector_class.lower()
+        target_classifier_class_lower = (
+            str(classifier_target_class_name).strip().lower() if classifier_target_class_name else None
+        )
+
+        frame_bundles: List[Dict[str, Any]] = []
+        last_tf_warn_ts = 0.0
+        last_tmat_base_cam = None
+        for _ in range(frame_count):
+            img_head, img_depth, _, _ = next(controller.mmk2.camera)
+            if img_head is None or img_depth is None:
+                continue
+
+            try:
+                tmat_base_cam = controller.tmat_headcam2base
+                last_tmat_base_cam = tmat_base_cam
+            except Exception as e:
+                if last_tmat_base_cam is None:
+                    now = time.time()
+                    if now - last_tf_warn_ts >= 1.0:
+                        print(f"[WARN] TF query failed and no cached transform yet: {e}")
+                        last_tf_warn_ts = now
+                    continue
+                tmat_base_cam = last_tmat_base_cam
+                now = time.time()
+                if now - last_tf_warn_ts >= 1.0:
+                    print(f"[WARN] TF query failed, using last valid transform: {e}")
+                    last_tf_warn_ts = now
+
+            _, results = self.detect_and_estimate(
+                rgb_bgr=img_head,
+                depth_mm=img_depth,
+                tmat_base_cam=tmat_base_cam,
+                class_whitelist=(target_detector_class,),
+            )
+            filtered_results = [r for r in results if str(r.get("class", "")).lower() == target_detector_class_lower]
+            if filtered_results:
+                frame_bundles.append({"rgb_bgr": img_head, "results": filtered_results})
+
+        if not frame_bundles:
+            return []
+
+        base_bundle = frame_bundles[0]
+        base_results = base_bundle["results"]
+        merged_items: List[Dict[str, Any]] = []
+        for base_item in base_results:
+            points = [base_item["grasp_point_base"]]
+            base_bbox = base_item["bbox"]
+
+            for cur_bundle in frame_bundles[1:]:
+                best_iou = 0.0
+                best_match = None
+                for candidate in cur_bundle["results"]:
+                    iou = _cal_iou(base_bbox, candidate["bbox"])
+                    if iou > best_iou:
+                        best_iou = iou
+                        best_match = candidate
+                if best_match is not None and best_iou > iou_threshold:
+                    points.append(best_match["grasp_point_base"])
+
+            mean_xyz = np.mean(
+                [np.array([p["X"], p["Y"], p["Z"]], dtype=np.float64) for p in points],
+                axis=0,
+            )
+            merged_items.append(
+                {
+                    "class": str(base_item.get("class", "")),
+                    "confidence": float(base_item.get("confidence", 0.0)),
+                    "bbox": {
+                        "x1": int(base_bbox["x1"]),
+                        "y1": int(base_bbox["y1"]),
+                        "x2": int(base_bbox["x2"]),
+                        "y2": int(base_bbox["y2"]),
+                    },
+                    "grasp_point_base": {
+                        "X": float(mean_xyz[0]),
+                        "Y": float(mean_xyz[1]),
+                        "Z": float(mean_xyz[2]),
+                    },
+                    "num_frames_merged": int(len(points)),
+                }
+            )
+
+        active_classifier = classifier or self.classifier
+        if active_classifier is None and classifier_pt_path:
+            active_classifier = self.create_classifier(
+                classifier_pt_path=classifier_pt_path,
+                classifier_name=classifier_name,
+            )
+
+        if active_classifier is not None:
+            ref_rgb = base_bundle["rgb_bgr"]
+            ref_h, ref_w = ref_rgb.shape[:2]
+
+            for item in merged_items:
+                clamped = _clamp_bbox(item["bbox"], ref_w, ref_h)
+                preds: List[Dict[str, Any]] = []
+                if clamped is not None:
+                    x1, y1, x2, y2 = clamped
+                    crop = ref_rgb[y1:y2, x1:x2]
+                    if crop.size > 0:
+                        if hasattr(active_classifier, "classify_and_postprocess"):
+                            preds = active_classifier.classify_and_postprocess(crop)
+                        elif hasattr(active_classifier, "detect_and_postprocess"):
+                            preds = active_classifier.detect_and_postprocess(crop)
+                        elif hasattr(active_classifier, "classify"):
+                            preds = active_classifier.classify(crop)
+                        else:
+                            raise TypeError(
+                                "classifier wrapper must provide classify_and_postprocess(...) "
+                                "or detect_and_postprocess(...) or classify(...)"
+                            )
+
+                top1 = preds[0] if preds else None
+                selector_score = 0.0
+                if target_classifier_class_lower:
+                    matched_pred = next(
+                        (
+                            p
+                            for p in preds
+                            if str(p.get("class", "")).strip().lower() == target_classifier_class_lower
+                        ),
+                        None,
+                    )
+                    selector_score = float(matched_pred.get("confidence", 0.0)) if matched_pred else 0.0
+                elif top1 is not None:
+                    selector_score = float(top1.get("confidence", 0.0))
+
+                item["classifier"] = {
+                    "target_class": classifier_target_class_name,
+                    "selector_score": float(selector_score),
+                    "top1_class": (str(top1.get("class", "")) if top1 is not None else None),
+                    "top1_confidence": (float(top1.get("confidence", 0.0)) if top1 is not None else 0.0),
+                    "predictions": preds,
+                }
+                item["_selector_score"] = float(selector_score)
+
+            merged_items.sort(
+                key=lambda x: (
+                    float(x.get("_selector_score", 0.0)),
+                    int(x.get("num_frames_merged", 0)),
+                    float(x.get("confidence", 0.0)),
+                ),
+                reverse=True,
+            )
+        else:
+            merged_items.sort(key=lambda x: x["bbox"]["x1"])
+
+        if select_top_k is not None:
+            select_top_k_int = int(select_top_k)
+            if select_top_k_int > 0:
+                merged_items = merged_items[:select_top_k_int]
+
+        for item in merged_items:
+            if "_selector_score" in item:
+                del item["_selector_score"]
+
+        return merged_items
+
+    @staticmethod
+    def create_classifier(
+        classifier_pt_path: str,
+        classifier_name: str = "ultralytics",
+        post_kwargs: Optional[Dict[str, Any]] = None,
+    ):
+        from classifier import create_classifier as _create_classifier
+
+        return _create_classifier(
+            classifier_name,
+            model_path=classifier_pt_path,
+            post_kwargs=post_kwargs
+            if post_kwargs is not None
+            else {
+                "conf_threshold": 0.0,
+                "class_whitelist": None,
+                "top_k": None,
+            },
+        )
 
     @classmethod
     def estimate_averaged_grasp_point_once(
@@ -361,10 +581,48 @@ class BowlLeftEdgeGraspEstimator:
             class_names=class_names,
         )
         return estimator.estimate_averaged_grasp_point(
-            controller=controller,
             n_frames=n_frames,
             target_idx=target_idx,
             iou_thres=iou_thres,
+        )
+
+    @classmethod
+    def estimate_averaged_grasp_points_with_classifier_once(
+        cls,
+        controller,
+        detector_class_name: str,
+        classifier=None,
+        classifier_pt_path: Optional[str] = None,
+        classifier_target_class_name: Optional[str] = None,
+        n_frames: int = 5,
+        iou_thres: float = 0.1,
+        select_top_k: Optional[int] = 1,
+        detector_name: str = "yolo",
+        detector_model_path: Optional[str] = None,
+        detector_conf_thres: float = 0.55,
+        classifier_name: str = "ultralytics",
+    ) -> List[Dict[str, Any]]:
+        estimator = cls.from_controller(
+            controller=controller,
+            detector=None,
+            classifier=classifier,
+            config=None,
+            detector_name=detector_name,
+            model_path=detector_model_path,
+            conf_thres=detector_conf_thres,
+            class_names=None,
+            classifier_name=classifier_name,
+            classifier_model_path=classifier_pt_path,
+        )
+        return estimator.estimate_averaged_grasp_points_with_classifier(
+            detector_class_name=detector_class_name,
+            classifier=None,
+            classifier_pt_path=None,
+            classifier_target_class_name=classifier_target_class_name,
+            n_frames=n_frames,
+            iou_thres=iou_thres,
+            select_top_k=select_top_k,
+            classifier_name=classifier_name,
         )
 
 
@@ -468,8 +726,8 @@ def _cal_iou(boxA: Dict[str, int], boxB: Dict[str, int]) -> float:
     iou = interArea / float(boxAArea + boxBArea - interArea)
     return iou
 
-def average_points_in_n_frames(estimator, controller, n_frames: int = 1) -> List[List[Dict[str, float]]]:
-    return estimator.average_points_in_n_frames(controller=controller, n_frames=n_frames)
+def average_points_in_n_frames(estimator, n_frames: int = 1) -> List[List[Dict[str, float]]]:
+    return estimator.average_points_in_n_frames(n_frames=n_frames)
 
 
 def _cal_cluster_distances(points: List[Dict[str, float]]) -> np.ndarray:
@@ -523,6 +781,7 @@ def main() -> None:
         detector=detector,
         camera_intrinsic=controller.camera_intrinsic,
         config=cfg,
+        controller=controller,
     )
 
     last_print_ts = 0.0
@@ -532,7 +791,7 @@ def main() -> None:
 
     print("Running bowl left-edge grasp estimation. Press 'q' to exit.")
     while True:
-        cur_target_pose = estimator.estimate_averaged_grasp_point(controller=controller, n_frames=5, target_idx=0)
+        cur_target_pose = estimator.estimate_averaged_grasp_point(n_frames=5, target_idx=0)
         if cur_target_pose is None:
             now = time.time()
             if now - last_print_ts >= max(0.05, float(args.print_interval)):

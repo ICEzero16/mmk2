@@ -1,0 +1,1 @@
+python example_use_grasp_with_classifier.py --detector-model-path models/best.pt --classifier-model-path models/best_cls.pt --detector-class-name bowl --ingredients carrot --show

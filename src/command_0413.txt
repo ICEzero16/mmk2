@@ -1,0 +1,7 @@
+python src/auto_cook_0413.py \
+  --detector-model-path models/best.pt \
+  --classifier-model-path models/best_cls.pt \
+  --detector-class-name bowl \
+  --ingredients potato,garlic,pepper \
+  --detect-n-frames 5 \
+  --display-detect
