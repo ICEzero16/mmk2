@@ -305,6 +305,7 @@ class MMK2Controller:
         try:
             # 到达新位置并抓握
             self.mmk2.control_arm_pose(arm_type, new_waypoint)
+            print("Moved to grasp position:", new_waypoint)
             # self.mmk2.set_robot_eef(arm_type, gripper_val)
             return new_waypoint
         except Exception as e:
@@ -325,6 +326,7 @@ class MMK2Controller:
         target_z_offset: float = 0.0,
         pre_gripper_val: float = None,
         post_action=None,
+        use_spine=False,
     ):
         assert arm_type in ["left_arm", "right_arm"], "Invalid arm type"
         assert all(angle in angle_deg_dict for angle in ["x", "y", "z"]), "Missing angle in angle_deg_dict"
@@ -343,19 +345,27 @@ class MMK2Controller:
             angle_deg_dict=angle_deg_dict,
         )
 
-        self.move_to_grasp_position(
-            arm_type=arm_type,
-            forward_distance=forward_distance,
-        )
+        if not use_spine:
+            self.move_to_grasp_position(
+                arm_type=arm_type,
+                forward_distance=forward_distance,
+            )
 
-        self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
+            self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
 
-        self.move_to_ready_position(
-            arm_type=arm_type,
-            target_pose=adjusted_target_pose,
-            ready_distance=ready_distance,
-            angle_deg_dict=angle_deg_dict,
-        )
+            self.move_to_ready_position(
+                arm_type=arm_type,
+                target_pose=adjusted_target_pose,
+                ready_distance=ready_distance,
+                angle_deg_dict=angle_deg_dict,
+            )
+        
+        else:
+            self.set_spine_pose(delta_spine_pos=forward_distance)
+
+            self.set_gripper_val(arm_type=arm_type, gripper_val=gripper_val)
+
+            self.set_spine_pose(delta_spine_pos=-forward_distance)
 
         if post_action is not None:
             post_action()
@@ -376,6 +386,7 @@ class MMK2Controller:
             target_z_offset=0.0,
             pre_gripper_val=1.0,
             post_action=None,
+            # use_spine=True
         )
     
     def place_single_target(
@@ -394,6 +405,7 @@ class MMK2Controller:
             target_z_offset=0.2,
             pre_gripper_val=None,
             post_action=lambda: self.mmk2.back_arm(arm_type=arm_type),
+            use_spine=True,
         )
 
 
