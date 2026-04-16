@@ -14,7 +14,7 @@ from robot.mmk2_controller import MMK2Controller
 
 
 def _parse_str_list(text: str) -> List[str]:
-    parts = [x.strip() for x in str(text).split(",") if x.strip()]
+    parts = [x.strip().lower() for x in str(text).split(",") if x.strip()]
     return parts
 
 
@@ -244,7 +244,7 @@ def build_argparser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--display-detect", action="store_true")
     parser.add_argument("--table-point", type=str, default="0.0, 0.0, 0.0")
-    parser.add_argument("--cooker-point", type=str, default="-0.6141756739276839, 0.00201960340826313, 3.1165908581289434")
+    parser.add_argument("--cooker-point", type=str, default="-0.7091420938337829, 0.051171068100705715, 3.0985984467383036")
     parser.add_argument("--grasp-x", type=float, default=0.00)
     return parser
 
@@ -257,7 +257,8 @@ if __name__ == "__main__":
     cooker_point = _parse_point3(args.cooker_point)
     ingredient_names = _parse_str_list(args.ingredients)
     grasp_x = float(args.grasp_x)
-
+    print(ingredient_names),
+    # exit()
     controller = MMK2Controller()
 
     detector = create_detector(
@@ -342,4 +343,12 @@ if __name__ == "__main__":
             continue
 
         done_status_list[idx] = 1
+
+    time.sleep(1)
+    controller.set_head_pose(0, 0)
+    time.sleep(1)
+    controller.move_by_base("backward", duration=1000)
+    time.sleep(1.5)
+    controller.move_by_base("right", duration=1800)
+    time.sleep(2)
 

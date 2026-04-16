@@ -174,7 +174,7 @@ class Athena2Robot:
 
 if __name__ == "__main__":
     athena2 = Athena2Robot(ip="192.168.11.1")
-    # athena2.reset_pose()    
+    # athena2.reset_pose()
     athena2.get_pose()
     # athena2.move_to(1.2119938117168298, 0.4697417770343299, -0.04396574483598892)
     # athena2.move_to(0.659216330943435, 3.345175121951315, 3.101628228026731)
