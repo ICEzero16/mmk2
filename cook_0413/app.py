@@ -23,27 +23,29 @@ SRC_DIR = PROJECT_ROOT / "src"
 DISHES: List[Dict] = [
     {
         "id": "garlic_potato_pepper",
-        "name": "蒜香土豆椒丝",
-        "subtitle": "Garlic Potato Pepper",
-        "description": "口感清爽，蒜香明显，适合现场演示视觉抓取与投料流程。",
-        "thumbnail": "/static/images/garlic-potato-pepper-thumb.svg",
-        "preview": "/static/images/garlic-potato-pepper-preview.svg",
+        "name": "青椒土豆丝",
+        "subtitle": "Green peppers and potatoes",
+        "description": "Green pepper and potato is a home-cooked dish mainly made of potatoes and green peppers, belonging to the Shandong cuisine.",
+        "thumbnail": "/static/images/pepper_and_potato.jpg",
+        "preview": "/static/images/pepper_and_potato.jpg",
         "ingredients": [
-            {"name": "土豆", "classifier": "potato", "image": "/static/images/ingredient-potato.svg"},
-            {"name": "大蒜", "classifier": "garlic", "image": "/static/images/ingredient-garlic.svg"},
-            {"name": "青椒", "classifier": "pepper", "image": "/static/images/ingredient-pepper.svg"},
+            {"name": "Garlic", "classifier": "garlic", "image": "/static/images/garlic.jpg"},
+            {"name": "Potato", "classifier": "potato", "image": "/static/images/potato.jpg"},
+            {"name": "GreenPepper", "classifier": "greenpepper", "image": "/static/images/pepper.jpg"},
         ],
     },
     {
         "id": "double_pepper_garlic",
-        "name": "双椒蒜片",
-        "subtitle": "Pepper Garlic Mix",
-        "description": "流程更紧凑，突出快速识别与连续抓取能力。",
-        "thumbnail": "/static/images/double-pepper-garlic-thumb.svg",
-        "preview": "/static/images/double-pepper-garlic-preview.svg",
+        "name": "素炒三丝",
+        "subtitle": "Stir-Fried Three Shreds with Vegetables",
+        "description": "Stir-fried Three Shreds is a home-style vegetarian dish made by stir-frying three kinds of plant-based ingredients cut into thin strips, and the main ingredients are chosen for their variety.。",
+        "thumbnail": "/static/images/carrot_potato_pepper.jpg",
+        "preview": "/static/images/carrot_potato_pepper.jpg",
         "ingredients": [
-            {"name": "青椒", "classifier": "pepper", "image": "/static/images/ingredient-pepper.svg"},
-            {"name": "大蒜", "classifier": "garlic", "image": "/static/images/ingredient-garlic.svg"},
+            {"name": "Garlic", "classifier": "pepper", "image": "/static/images/garlic.jpg"},
+            {"name": "Carrot", "classifier": "garlic", "image": "/static/images/carrot.jpg"},
+            {"name": "Lettuce", "classifier": "garlic", "image": "/static/images/lettuce.jpg"},
+            {"name": "Potato", "classifier": "garlic", "image": "/static/images/potato.jpg"},
         ],
     },
 ]
@@ -235,7 +237,7 @@ class AutoCookRunner:
                     break
                 self._append_log(line)
         except Exception as exc:
-            self._append_log(f"读取 auto_cook 输出失败: {exc}")
+            self._append_log(f"读取 test_auto_cook_0413 输出失败: {exc}")
 
     def _wait_thread(self, proc: subprocess.Popen) -> None:
         rc = proc.wait()
@@ -244,7 +246,7 @@ class AutoCookRunner:
             self.finished_at = datetime.now().isoformat(timespec="seconds")
             self.status = "finished" if rc == 0 else "failed"
             self.proc = None
-        self._append_log(f"auto_cook_0413 结束，返回码={rc}")
+        self._append_log(f"test_auto_cook_0413 结束，返回码={rc}")
 
     def start(self, ingredients: List[str]) -> Dict:
         with self.lock:
@@ -253,17 +255,13 @@ class AutoCookRunner:
 
             cmd = [
                 sys.executable,
-                "src/auto_cook_0413.py",
+                "src/test_auto_cook_0413.py",
                 "--detector-model-path",
-                "models/best.pt",
+                "/home/locobot/ssd/mmk2/src/models/best.pt",
                 "--classifier-model-path",
-                "models/best_cls.pt",
-                "--detector-class-name",
-                "bowl",
+                "/home/locobot/ssd/mmk2/src/models/best_cls.pt",
                 "--ingredients",
                 ",".join(ingredients),
-                "--detect-n-frames",
-                "5",
             ]
 
             try:
@@ -279,7 +277,7 @@ class AutoCookRunner:
                 self.status = "failed"
                 self.return_code = -1
                 self.finished_at = datetime.now().isoformat(timespec="seconds")
-                msg = f"启动 auto_cook_0413 失败: {exc}"
+                msg = f"启动 test_auto_cook_0413 失败: {exc}"
                 self._append_log(msg)
                 return {"ok": False, "message": msg}
 
@@ -290,7 +288,7 @@ class AutoCookRunner:
             self.finished_at = None
             self.last_command = cmd
             self.logs.clear()
-            self._append_log("已启动 auto_cook_0413，正在执行做菜流程。")
+            self._append_log("已启动 test_auto_cook_0413，正在执行做菜流程。")
             self._append_log("执行命令: " + " ".join(cmd))
 
             threading.Thread(target=self._read_output_thread, args=(proc,), daemon=True).start()
@@ -383,6 +381,9 @@ def create_app(host: str = "0.0.0.0", port: int = 8090) -> Flask:
 
         ingredients_display = [x["name"] for x in dish["ingredients"]]
         ingredients_classifier = [x["classifier"] for x in dish["ingredients"]]
+        start_result = cook_runner.start(ingredients_classifier)
+        if not start_result.get("ok", False):
+            return jsonify(start_result), 400
 
         with session_lock:
             session_state["dish_id"] = dish["id"]
@@ -394,7 +395,7 @@ def create_app(host: str = "0.0.0.0", port: int = 8090) -> Flask:
         return jsonify(
             {
                 "ok": True,
-                "message": "已进入相机演示模式（不执行 auto_cook）。",
+                "message": "已进入相机演示模式，后端已启动做菜任务。",
                 "redirect": "/camera",
             }
         ), 200
