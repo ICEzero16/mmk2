@@ -14,29 +14,6 @@ from grasp_bowl_left_edge import BowlLeftEdgeGraspEstimator, _project_base_point
 from robot.mmk2_controller import MMK2Controller
 
 
-INGREDIENT_EN2ZH = {
-    "potato": "土豆",
-    "lotus root": "藕",
-    "green pepper": "青椒",
-    "yellow pepper": "黄椒",
-    "red pepper": "红椒",
-    "garlic": "大蒜",
-    "ginger": "姜",
-    "empty bowl": "空碗",
-    "greenpepper": "青椒",
-}
-INGREDIENT_ZH2EN = {
-    "土豆": "potato",
-    "藕": "lotus root",
-    "青椒": "green pepper",
-    "黄椒": "yellow pepper",
-    "红椒": "red pepper",
-    "大蒜": "garlic",
-    "姜": "ginger",
-    "空碗": "empty bowl",
-}
-
-
 def _parse_str_list(text: str) -> List[str]:
     parts = [x.strip() for x in str(text).split(",") if x.strip()]
     return parts
@@ -47,24 +24,6 @@ def _parse_point3(text: str) -> List[float]:
     if len(vals) != 3:
         raise ValueError("point must be in format: x,y,theta")
     return [float(vals[0]), float(vals[1]), float(vals[2])]
-
-
-def _to_ingredient_zh(name: str) -> str:
-    key = str(name).strip()
-    if not key:
-        return ""
-    key_lower = key.lower()
-    return INGREDIENT_EN2ZH.get(key_lower, key)
-
-
-def _to_ingredient_en(name: str) -> str:
-    key = str(name).strip()
-    if not key:
-        return ""
-    key_lower = key.lower()
-    if key in INGREDIENT_ZH2EN:
-        return INGREDIENT_ZH2EN[key]
-    return INGREDIENT_ZH2EN.get(key_lower, key_lower)
 
 
 def _unique_keep_order(items: List[str]) -> List[str]:
@@ -80,19 +39,22 @@ def _unique_keep_order(items: List[str]) -> List[str]:
 def _save_steps_txt(
     output_path: str,
     detected_count: int,
-    classified_items_zh: List[str],
-    selected_items_zh: List[str],
+    classified_items_en: List[str],
+    selected_items_en: List[str],
     weight_results: List[Dict[str, Any]],
+    unable_to_make: bool = False,
 ) -> None:
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("[目标检测]\n")
         f.write(f"{int(detected_count)}\n")
 
         f.write("[图片分类]\n")
-        f.write(", ".join(classified_items_zh) + "\n")
+        f.write(", ".join(classified_items_en) + "\n")
+        if unable_to_make:
+            f.write("无法制作, 1\n")
 
         f.write("[选择菜品]\n")
-        f.write(", ".join(selected_items_zh) + "\n")
+        f.write(", ".join(selected_items_en) + "\n")
 
         f.write("[重量]\n")
         for item in weight_results:
@@ -409,17 +371,18 @@ if __name__ == "__main__":
             classified_items_en.append(top1_class)
         else:
             classified_items_en.append("unknown")
-    classified_items_zh = [_to_ingredient_zh(x) for x in classified_items_en]
-    detected_count = len(classified_items_zh)
+    detected_count = len(classified_items_en)
 
     target_dish = args.target_dish.strip() or None
-    rule_result = select_recipe_from_ingredients(classified_items_zh, target_dish=target_dish)
-    selected_items_zh = list(rule_result.get("selected_ingredients", []) or [])
+    rule_result = select_recipe_from_ingredients(classified_items_en, target_dish=target_dish)
+    selected_items_en = list(rule_result.get("selected_ingredients", []) or [])
+    required_roles_filled = int(rule_result.get("required_roles_filled", 0))
+    required_roles_total = int(rule_result.get("required_roles_total", 0))
+    unable_to_make = bool(required_roles_total > required_roles_filled)
 
-    if not selected_items_zh:
-        selected_items_zh = [_to_ingredient_zh(x) for x in ingredient_names]
-    selected_items_zh = _unique_keep_order(selected_items_zh)
-    selected_items_en = [_to_ingredient_en(x) for x in selected_items_zh]
+    if not selected_items_en:
+        selected_items_en = list(ingredient_names)
+    selected_items_en = _unique_keep_order(selected_items_en)
 
     done_status_list = [0] * len(selected_items_en)
     filted_target_positions = detect_target_positions_once(
@@ -435,11 +398,10 @@ if __name__ == "__main__":
 
     for idx in range(len(selected_items_en)):
         ingredient_name_en = selected_items_en[idx]
-        ingredient_name_zh = selected_items_zh[idx] if idx < len(selected_items_zh) else _to_ingredient_zh(ingredient_name_en)
         current_target_position = filted_target_positions.get(ingredient_name_en, None)
 
         if current_target_position is None:
-            print(f"[WARN] 初次检测未找到食材 {ingredient_name_zh}，跳过该食材。")
+            print(f"[WARN] 初次检测未找到食材 {ingredient_name_en}，跳过该食材。")
             continue
 
         current_target_world_position = (
@@ -454,7 +416,7 @@ if __name__ == "__main__":
             )
         )[:3]
 
-        print(f"找到食材 {ingredient_name_zh} 的碗")
+        print(f"找到食材 {ingredient_name_en} 的碗")
 
         success = bowl_to_cooker_and_back(
             controller=controller,
@@ -470,12 +432,12 @@ if __name__ == "__main__":
         done_status_list[idx] = 1
         try:
             weight = float(phonectl.read_weight())
-            print(f"{ingredient_name_zh} 重量: {weight} g")
+            print(f"{ingredient_name_en} 重量: {weight} g")
         except Exception as e:
-            print(f"读取 {ingredient_name_zh} 重量失败: {e}")
+            print(f"读取 {ingredient_name_en} 重量失败: {e}")
             weight = 0.0
 
-        weight_results.append({"name": ingredient_name_zh, "weight": weight})
+        weight_results.append({"name": ingredient_name_en, "weight": weight})
 
         try:
             phonectl.zero_weight()
@@ -493,9 +455,10 @@ if __name__ == "__main__":
     _save_steps_txt(
         output_path=save_txt_path,
         detected_count=detected_count,
-        classified_items_zh=classified_items_zh,
-        selected_items_zh=selected_items_zh,
+        classified_items_en=classified_items_en,
+        selected_items_en=selected_items_en,
         weight_results=weight_results,
+        unable_to_make=unable_to_make,
     )
     print(f"[INFO] 流程记录已保存到: {save_txt_path}")
 

@@ -7,16 +7,23 @@ class DishIngredientSelector:
     def __init__(self) -> None:
         self.recipe_templates: Dict[str, Dict[str, List[str]]] = {
             "青椒土豆": {
-                "main": ["土豆", "藕"],
+                "main": ["土豆"],
                 "pepper": ["青椒", "黄椒", "红椒"],
+                "aromatic": ["大蒜", "姜"],
+            },
+            "红椒藕片": {
+                "main": ["藕"],
+                "pepper": ["红椒", "黄椒", "青椒"],
                 "aromatic": ["大蒜", "姜"],
             }
         }
         self.required_roles: Dict[str, List[str]] = {
             "青椒土豆": ["main", "pepper"],
+            "红椒藕片": ["main", "pepper"],
         }
         self.optional_roles: Dict[str, List[str]] = {
             "青椒土豆": ["aromatic"],
+            "红椒藕片": ["aromatic"],
         }
 
     def select(self, observed: List[str], target_dish: str) -> List[str]:
@@ -54,6 +61,7 @@ class DishIngredientSelector:
                 "selected_ingredients": selected,
                 "required_roles_filled": required_filled,
                 "required_roles_total": required_total,
+                "can_make": bool(required_filled == required_total and required_total > 0),
                 "observed": observed_unique,
             }
 
@@ -74,15 +82,22 @@ class DishIngredientSelector:
                 "selected_ingredients": [],
                 "required_roles_filled": 0,
                 "required_roles_total": 0,
+                "can_make": False,
                 "observed": observed_unique,
             }
         return best
 
     def run(self, observed: List[str], target_dish: Optional[str] = None) -> Dict:
         if target_dish:
+            selected = self.select(observed, target_dish)
+            required_total = len(self.required_roles.get(target_dish, []))
+            required_filled = self._count_required_filled(target_dish, selected)
             return {
                 "selected_dish": target_dish,
-                "selected_ingredients": self.select(observed, target_dish),
+                "selected_ingredients": selected,
+                "required_roles_filled": required_filled,
+                "required_roles_total": required_total,
+                "can_make": bool(required_filled == required_total and required_total > 0),
                 "observed": self._unique_keep_order(observed),
             }
         return self.recommend(observed)
@@ -118,4 +133,3 @@ class DishIngredientSelector:
 def select_recipe_from_ingredients(observed: List[str], target_dish: Optional[str] = None) -> Dict:
     selector = DishIngredientSelector()
     return selector.run(observed, target_dish=target_dish)
-
