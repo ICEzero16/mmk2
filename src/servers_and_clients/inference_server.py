@@ -3,12 +3,24 @@
 import argparse
 import base64
 import json
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
+
+# Ensure `src` is importable when running this file directly from various cwd.
+_SRC_CANDIDATES = [
+    Path(__file__).resolve().parents[1],  # .../src
+    Path.cwd() / "src",
+]
+for _p in _SRC_CANDIDATES:
+    _ps = str(_p.resolve())
+    if _p.exists() and _ps not in sys.path:
+        sys.path.append(_ps)
 
 from classifier import create_classifier
 from detector import create_detector
@@ -241,4 +253,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
