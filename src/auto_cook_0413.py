@@ -510,8 +510,6 @@ if __name__ == "__main__":
     required_roles_total = int(rule_result.get("required_roles_total", 0))
     unable_to_make = bool(required_roles_total > required_roles_filled)
 
-    if not selected_items_en:
-        selected_items_en = list(ingredient_names)
     selected_items_en = _unique_keep_order([_normalize_ingredient_name(x) for x in selected_items_en])
     _append_steps_txt(
         save_txt_path,
@@ -523,6 +521,20 @@ if __name__ == "__main__":
             f"unable_to_make={int(unable_to_make)}",
         ],
     )
+    if unable_to_make:
+        _append_steps_txt(
+            save_txt_path,
+            "流程结束",
+            [
+                "exit_reason=insufficient_ingredients",
+                f"required_roles_filled={required_roles_filled}",
+                f"required_roles_total={required_roles_total}",
+                f"end_time={datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            ],
+        )
+        print("[WARN] 食材数量/类型不满足菜谱要求，流程直接退出。")
+        print(f"[INFO] 流程记录已保存到: {save_txt_path}")
+        raise SystemExit(1)
 
     done_status_list = [0] * len(selected_items_en)
     filted_target_positions = select_target_positions_from_detected_results(
