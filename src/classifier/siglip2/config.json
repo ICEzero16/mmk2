@@ -1,0 +1,16 @@
+{
+  "model_path": "models/siglip2",
+  "candidate_labels": [
+    "potato",
+    "lotus root",
+    "green pepper",
+    "yellow pepper",
+    "red pepper",
+    "garlic",
+    "ginger"
+  ],
+  "conf_threshold": 0.0,
+  "class_whitelist": null,
+  "top_k": null,
+  "local_files_only": true
+}

@@ -1,4 +1,5 @@
 from .ultralytics import DEFAULT_ULTRALYTICS_CLS_CONFIG, UltralyticsClassifier, UltralyticsClassifierPostProcessor
+from .siglip2 import DEFAULT_SIGLIP2_CLS_CONFIG, Siglip2ZeroShotClassifier, Siglip2ClassifierPostProcessor
 
 
 class ClassifierWrapper:
@@ -6,9 +7,11 @@ class ClassifierWrapper:
 
     _REGISTRY = {
         "ultralytics": UltralyticsClassifier,
+        "siglip2": Siglip2ZeroShotClassifier,
     }
     _POST_REGISTRY = {
         "ultralytics": UltralyticsClassifierPostProcessor,
+        "siglip2": Siglip2ClassifierPostProcessor,
     }
 
     @classmethod
@@ -62,6 +65,7 @@ def create_classifier(classifier_name: str, post_kwargs=None, **kwargs):
 
 __all__ = [
     "DEFAULT_ULTRALYTICS_CLS_CONFIG",
+    "DEFAULT_SIGLIP2_CLS_CONFIG",
     "ClassifierWrapper",
     "create_classifier",
 ]
