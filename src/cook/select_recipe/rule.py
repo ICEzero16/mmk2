@@ -7,13 +7,13 @@ class DishIngredientSelector:
     def __init__(self) -> None:
         self.recipe_templates: Dict[str, Dict[str, List[str]]] = {
             "GreenPepperPotato": {
-                "main": ["potato"],
-                "pepper": ["green pepper", "yellow pepper", "red pepper"],
+                "main": ["potatostrips"],
+                "pepper": ["greenpepper", "yellowpepper", "redpepper"],
                 "aromatic": ["garlic", "ginger"],
             },
             "RedPepperLotusRoot": {
-                "main": ["lotus root"],
-                "pepper": ["red pepper", "yellow pepper", "green pepper"],
+                "main": ["lotusroot"],
+                "pepper": ["redpepper", "yellowpepper", "greenpepper"],
                 "aromatic": ["garlic", "ginger"],
             }
         }

@@ -344,6 +344,8 @@ def bowl_to_cooker_and_back(
     controller.mmk2.pour_rotate()
     time.sleep(3)
     controller.mmk2.back_arm(arm_type="left_arm")
+    controller.move_by_base("backward", duration=1000)
+    time.sleep(1)
 
     controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])
     controller.set_head_pose(0, -1.08)
@@ -369,14 +371,14 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--classifier-candidate-labels",
         type=str,
-        default="potato,lotus root,green pepper,yellow pepper,garlic,carrot,empty bowl",
+        default="potatostrips,lotusroot,greenpepper,yellowpepper,garlic,carrot,emptybowl",
         help="Comma-separated labels for zero-shot classifier (siglip2).",
     )
     parser.add_argument(
         "--ingredients",
         type=str,
-        default="garlic, potato, greenPepper",
-        help="Comma separated ingredient list. Example: potato,garlic,pepper",
+        default="garlic, potatostrips, greenpepper",
+        help="Comma separated ingredient list. Example: potatostrips,garlic,pepper",
     )
     parser.add_argument(
         "--detect-n-frames", type=int, default=3
