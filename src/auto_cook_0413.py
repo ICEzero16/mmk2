@@ -373,7 +373,7 @@ def bowl_to_cooker_and_back(
 
     place_pose = {
         "X": current_bowl_pose["X"] + 0.03,
-        "Y": current_bowl_pose["Y"] - 0.03,
+        "Y": current_bowl_pose["Y"] - 0.00,
         "Z": current_bowl_pose["Z"] - 0.08,
     }
     controller.place_single_target(place_pose, arm_type, grasp_angle, gripper_val=1.0)
