@@ -41,6 +41,27 @@ def _normalize_ingredient_name(name: str) -> str:
     return "".join(str(name).split()).lower()
 
 
+def _has_prototype_feature_files(dir_path: str, base_dir: str) -> bool:
+    candidates: List[str] = []
+    if dir_path:
+        candidates.append(dir_path)
+        if not os.path.isabs(dir_path):
+            candidates.append(os.path.join(base_dir, dir_path))
+
+    seen = set()
+    for path in candidates:
+        abs_path = os.path.abspath(path)
+        if abs_path in seen:
+            continue
+        seen.add(abs_path)
+        if not os.path.isdir(abs_path):
+            continue
+        for name in os.listdir(abs_path):
+            if name.lower().endswith(".npz"):
+                return True
+    return False
+
+
 def _save_steps_txt(
     output_path: str,
     detected_count: int,
@@ -383,7 +404,7 @@ def build_argparser() -> argparse.ArgumentParser:
         "--siglip-prototype-dir",
         type=str,
         default="models/siglip_features",
-        help="Directory of prototype json features (one file per class).",
+        help="Directory of prototype npz features (one file per class).",
     )
     parser.add_argument(
         "--ingredients",
@@ -457,8 +478,21 @@ if __name__ == "__main__":
         }
         if args.classifier_name == "siglip2":
             classifier_kwargs["candidate_labels"] = _parse_str_list(args.classifier_candidate_labels)
-            classifier_kwargs["prototype"] = bool(args.siglip_prototype)
+            has_proto_features = _has_prototype_feature_files(args.siglip_prototype_dir, base_dir=base_dir)
+            use_prototype = bool(has_proto_features)
+            classifier_kwargs["prototype"] = use_prototype
             classifier_kwargs["prototype_dir"] = args.siglip_prototype_dir
+            mode_name = "fewshot_prototype" if use_prototype else "zeroshot"
+            print(f"[INFO] SigLIP mode: {mode_name} (prototype_dir={args.siglip_prototype_dir})")
+            _append_steps_txt(
+                save_txt_path,
+                "分类模式",
+                [
+                    f"siglip_mode={mode_name}",
+                    f"prototype_dir={args.siglip_prototype_dir}",
+                    f"prototype_npz_found={int(has_proto_features)}",
+                ],
+            )
 
         classifier = create_classifier(
             args.classifier_name,

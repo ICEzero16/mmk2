@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -153,29 +152,23 @@ class Siglip2ZeroShotClassifier:
 
         labels: List[str] = []
         vectors: List[np.ndarray] = []
-        files = sorted(root.glob("*.json"))
+        files = sorted(root.glob("*.npz"))
         if not files:
-            raise ValueError(f"no prototype json found in: {prototype_dir}")
+            raise ValueError(f"no prototype npz found in: {prototype_dir}")
 
         for fp in files:
-            with fp.open("r", encoding="utf-8") as f:
-                data = json.load(f)
+            with np.load(fp, allow_pickle=False) as data:
+                label = str(data["class_name"].item()) if "class_name" in data else fp.stem
+                arr = None
+                if "features" in data:
+                    arr = np.asarray(data["features"], dtype=np.float32)
+                elif "embeddings" in data:
+                    arr = np.asarray(data["embeddings"], dtype=np.float32)
+                elif "prototype" in data:
+                    arr = np.asarray(data["prototype"], dtype=np.float32)
+                if arr is None:
+                    raise ValueError(f"prototype npz has no valid features: {fp}")
 
-            label = str(data.get("class", data.get("label", fp.stem)))
-            raw_features = None
-            if isinstance(data.get("features"), list):
-                raw_features = data.get("features")
-            elif isinstance(data.get("embeddings"), list):
-                raw_features = data.get("embeddings")
-            elif isinstance(data.get("prototype"), list):
-                raw_features = [data.get("prototype")]
-            elif isinstance(data, list):
-                raw_features = data
-
-            if not raw_features:
-                raise ValueError(f"prototype json has no valid features: {fp}")
-
-            arr = np.asarray(raw_features, dtype=np.float32)
             if arr.ndim == 1:
                 arr = arr[None, :]
             if arr.ndim != 2 or arr.shape[1] <= 0:
