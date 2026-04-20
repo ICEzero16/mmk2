@@ -57,9 +57,16 @@ def _save_steps_txt(
         f.write(", ".join(selected_items_en) + "\n")
 
         f.write("[重量]\n")
+        weight_map: Dict[str, Any] = {}
         for item in weight_results:
-            name = str(item.get("name", ""))
-            weight = item.get("weight", 0)
+            name = str(item.get("name", "")).strip()
+            if not name:
+                continue
+            weight_map[name] = item.get("weight", 0)
+
+        # 如果 weights 为空，按选中食材全部补 0；如果部分缺失，也补 0。
+        for name in selected_items_en:
+            weight = weight_map.get(str(name).strip(), 0)
             f.write(f"{name}, {weight}\n")
 
 
@@ -349,10 +356,10 @@ if __name__ == "__main__":
     from cook.app import PhoneController
     from cook.cook_process import run_cook_process_third
 
-    phonectl = PhoneController()
-    phonectl.start_free_cook()
-    phonectl.open_lid()
-    phonectl.open_weight_popup()
+    # phonectl = PhoneController()
+    # phonectl.start_free_cook()
+    # phonectl.open_lid()
+    # phonectl.open_weight_popup()
 
     controller.move_to(table_point)
     time.sleep(1)
@@ -430,19 +437,19 @@ if __name__ == "__main__":
             continue
 
         done_status_list[idx] = 1
-        try:
-            weight = float(phonectl.read_weight())
-            print(f"{ingredient_name_en} 重量: {weight} g")
-        except Exception as e:
-            print(f"读取 {ingredient_name_en} 重量失败: {e}")
-            weight = 0.0
+        # try:
+        #     weight = float(phonectl.read_weight())
+        #     print(f"{ingredient_name_en} 重量: {weight} g")
+        # except Exception as e:
+        #     print(f"读取 {ingredient_name_en} 重量失败: {e}")
+        #     weight = 0.0
 
-        weight_results.append({"name": ingredient_name_en, "weight": weight})
+        # weight_results.append({"name": ingredient_name_en, "weight": weight})
 
-        try:
-            phonectl.zero_weight()
-        except Exception as e:
-            print(f"归零失败: {e}")
+        # try:
+        #     phonectl.zero_weight()
+        # except Exception as e:
+        #     print(f"归零失败: {e}")
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     save_dir = args.save_txt_dir
@@ -466,4 +473,4 @@ if __name__ == "__main__":
     # controller.move_by_base("backward", duration=2000)
     # time.sleep(2)
     # controller.mmk2.reset_stop()
-    phonectl.close_weight_popup()
+    # phonectl.close_weight_popup()
