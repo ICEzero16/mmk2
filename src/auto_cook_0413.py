@@ -228,11 +228,18 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--detector-model-path", type=str, default="models/best.pt")
     parser.add_argument("--detector-conf-thres", type=float, default=0.55)
     parser.add_argument("--detector-class-name", type=str, default="bowl")
-    parser.add_argument("--classifier-model-path", type=str, default="models/best_cls.pt")
+    parser.add_argument("--classifier-name", type=str, default="ultralytics", choices=("ultralytics", "siglip2"))
+    parser.add_argument("--classifier-model-path", type=str, default=None)
+    parser.add_argument(
+        "--classifier-candidate-labels",
+        type=str,
+        default="potato,lotus root,green pepper,yellow pepper,red pepper,garlic,ginger",
+        help="Comma-separated labels for zero-shot classifier (siglip2).",
+    )
     parser.add_argument(
         "--ingredients",
         type=str,
-        default="garlic,potato, greenPepper",
+        default="garlic, potato, greenPepper",
         help="Comma separated ingredient list. Example: potato,garlic,pepper",
     )
     parser.add_argument(
@@ -267,10 +274,21 @@ if __name__ == "__main__":
         },
     )
     classifier = None
-    if args.classifier_model_path:
+    if args.classifier_name == "siglip2":
+        classifier_model_path = args.classifier_model_path or "models/siglip2"
+    else:
+        classifier_model_path = args.classifier_model_path or "models/best_cls.pt"
+
+    if classifier_model_path:
+        classifier_kwargs = {
+            "model_path": classifier_model_path,
+        }
+        if args.classifier_name == "siglip2":
+            classifier_kwargs["candidate_labels"] = _parse_str_list(args.classifier_candidate_labels)
+
         classifier = create_classifier(
-            "ultralytics",
-            model_path=args.classifier_model_path,
+            args.classifier_name,
+            **classifier_kwargs,
             post_kwargs={
                 "conf_threshold": 0.0,
                 "class_whitelist": None,
@@ -351,4 +369,3 @@ if __name__ == "__main__":
     # time.sleep(2)
     # controller.mmk2.reset_stop()
     # phonectl.close_weight_popup()
-

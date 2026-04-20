@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import cv2
-from PIL import Image
 from ultralytics import YOLO
 
+from classifier import create_classifier
 from rule import select_recipe_from_ingredients
 
 
@@ -39,38 +39,38 @@ DEFAULT_LABEL_MAP = {
 class ZeroShotIngredientClassifier:
     def __init__(
         self,
-        ckpt: str = "google/siglip2-base-patch16-224",
+        ckpt: str = "models/siglip2",
         candidate_labels: Optional[List[str]] = None,
         label_map: Optional[Dict[str, str]] = None,
     ) -> None:
         self.candidate_labels = candidate_labels or list(DEFAULT_CANDIDATE_LABELS)
         self.label_map = label_map or dict(DEFAULT_LABEL_MAP)
-        try:
-            from transformers import pipeline as hf_pipeline
-        except ImportError as exc:
-            raise ImportError(
-                "Missing dependency 'transformers'. Please run: pip install transformers"
-            ) from exc
-
-        self._classifier = hf_pipeline(
-            task="zero-shot-image-classification",
-            model=ckpt,
+        self._classifier = create_classifier(
+            "siglip2",
+            model_path=ckpt,
+            candidate_labels=self.candidate_labels,
+            post_kwargs={
+                "conf_threshold": 0.0,
+                "class_whitelist": None,
+                "top_k": None,
+            },
         )
 
     def classify_bgr(self, image_bgr) -> List[Dict]:
-        image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-        image = Image.fromarray(image_rgb)
-        outputs = self._classifier(image, candidate_labels=self.candidate_labels)
+        if hasattr(self._classifier, "classify_and_postprocess"):
+            outputs = self._classifier.classify_and_postprocess(image_bgr)
+        else:
+            outputs = self._classifier.classify(image_bgr)
 
         results: List[Dict] = []
         for x in outputs:
-            label_en = str(x.get("label", "unknown"))
+            label_en = str(x.get("class", "unknown"))
             label_zh = self.label_map.get(label_en, label_en)
             results.append(
                 {
                     "label": label_en,
                     "label_zh": label_zh,
-                    "score": float(x.get("score", 0.0)),
+                    "score": float(x.get("confidence", 0.0)),
                 }
             )
         return results
@@ -113,17 +113,19 @@ def run_select_recipe(
     bowl_class_name: str = "bowl",
     det_conf: float = 0.25,
     max_bowls: int = 0,
-    zero_shot_ckpt: str = "google/siglip2-base-patch16-224",
+    zero_shot_ckpt: str = "models/siglip2",
     candidate_labels: Optional[List[str]] = None,
     target_dish: Optional[str] = None,
 ) -> Dict:
-    image_bgr = cv2.imread(str(image_path))
+    image_path_obj = Path(image_path)
+    image_bgr = cv2.imread(str(image_path_obj))
     if image_bgr is None:
         raise FileNotFoundError(f"Cannot read image: {image_path}")
 
     save_root = Path(results_dir)
     _ensure_dir(save_root)
 
+    print("Starting detection and classification...")
     det_model = YOLO(det_model_path)
     classifier = ZeroShotIngredientClassifier(
         ckpt=zero_shot_ckpt,
@@ -131,6 +133,8 @@ def run_select_recipe(
     )
 
     det_result = det_model.predict(source=image_bgr, conf=float(det_conf), verbose=False)[0]
+
+    print(f"Detection completed. Found {len(det_result.boxes)} total objects.")
     names = det_result.names if hasattr(det_result, "names") else {}
     boxes = getattr(det_result, "boxes", None)
     if boxes is None or boxes.data is None:
@@ -150,8 +154,10 @@ def run_select_recipe(
         bowl_indices = bowl_indices[:max_bowls]
 
     observed_ingredients: List[str] = []
+    vis = image_bgr.copy()
 
     h, w = image_bgr.shape[:2]
+    print("Processing detected bowls for ingredient classification...")
     for i in bowl_indices:
         bbox = _clamp_bbox(
             int(xyxy[i][0]),
@@ -171,11 +177,22 @@ def run_select_recipe(
 
         cls_preds = classifier.classify_bgr(crop)
         top1 = cls_preds[0] if cls_preds else {"label": "unknown", "label_zh": "unknown", "score": 0.0}
+        top1_label_en = str(top1.get("label", "unknown"))
         top1_ingredient = str(top1.get("label_zh", "unknown"))
         if top1_ingredient != "unknown":
             observed_ingredients.append(top1_ingredient)
 
+        color = (0, 200, 0)
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+        label = top1_label_en
+        cv2.putText(vis, label, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+    
+    print(f"Observed ingredients: {observed_ingredients}")
+
     rule_result = select_recipe_from_ingredients(observed_ingredients, target_dish=target_dish)
+    vis_path = save_root / f"{image_path_obj.stem}_cls_bbox.jpg"
+    cv2.imwrite(str(vis_path), vis)
+    rule_result["visualization_path"] = str(vis_path)
 
     summary_path = save_root / "rule_result.json"
     with open(summary_path, "w", encoding="utf-8") as f:
@@ -197,8 +214,8 @@ def _build_argparser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--zero-shot-ckpt",
         type=str,
-        default="google/siglip2-base-patch16-224",
-        help="HuggingFace checkpoint for zero-shot image classification",
+        default="models/siglip2",
+        help="SigLIP2 model path (local) or HuggingFace checkpoint id",
     )
     parser.add_argument(
         "--candidate-labels",

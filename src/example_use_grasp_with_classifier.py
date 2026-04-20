@@ -18,7 +18,9 @@ def build_estimator(
     controller: MMK2Controller,
     detector_model_path: Optional[str],
     detector_conf_thres: float,
+    classifier_name: str,
     classifier_model_path: Optional[str],
+    classifier_candidate_labels: Optional[List[str]] = None,
 ) -> BowlLeftEdgeGraspEstimator:
     detector = create_detector(
         "yolo",
@@ -33,9 +35,15 @@ def build_estimator(
 
     classifier = None
     if classifier_model_path:
+        classifier_kwargs = {
+            "model_path": classifier_model_path,
+        }
+        if classifier_name == "siglip2":
+            classifier_kwargs["candidate_labels"] = classifier_candidate_labels or []
+
         classifier = create_classifier(
-            "ultralytics",
-            model_path=classifier_model_path,
+            classifier_name,
+            **classifier_kwargs,
             post_kwargs={
                 "conf_threshold": 0.0,
                 "class_whitelist": None,
@@ -91,7 +99,14 @@ def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Example: test detect_target_positions_once from auto_cook_0413")
     parser.add_argument("--detector-model-path", type=str, default=None)
     parser.add_argument("--detector-conf-thres", type=float, default=0.55)
+    parser.add_argument("--classifier-name", type=str, default="ultralytics", choices=("ultralytics", "siglip2"))
     parser.add_argument("--classifier-model-path", type=str, default=None)
+    parser.add_argument(
+        "--classifier-candidate-labels",
+        type=str,
+        default="potato,lotus root,green pepper,yellow pepper,red pepper,garlic,ginger",
+        help="Comma-separated labels for zero-shot classifier (siglip2).",
+    )
     parser.add_argument("--detector-class-name", type=str, required=True, help="Detector class, e.g. bowl")
     parser.add_argument(
         "--ingredients",
@@ -107,11 +122,17 @@ def build_argparser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_argparser().parse_args()
     controller = MMK2Controller()
+    if args.classifier_name == "siglip2":
+        classifier_model_path = args.classifier_model_path or "models/siglip2"
+    else:
+        classifier_model_path = args.classifier_model_path or "models/best_cls.pt"
     estimator = build_estimator(
         controller=controller,
         detector_model_path=args.detector_model_path,
         detector_conf_thres=args.detector_conf_thres,
-        classifier_model_path=args.classifier_model_path,
+        classifier_name=args.classifier_name,
+        classifier_model_path=classifier_model_path,
+        classifier_candidate_labels=_parse_str_list(args.classifier_candidate_labels),
     )
 
     ingredient_names = _parse_str_list(args.ingredients)
