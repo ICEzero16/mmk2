@@ -371,8 +371,19 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--classifier-candidate-labels",
         type=str,
-        default="potatostrips,lotusroot,greenpepper,yellowpepper,garlic,carrot,emptybowl",
+        default="potatostrips,lotusroot,greenpepper,yellowpepper,garlic,redpepper",
         help="Comma-separated labels for zero-shot classifier (siglip2).",
+    )
+    parser.add_argument(
+        "--siglip-prototype",
+        action="store_true",
+        help="Enable SigLIP prototype few-shot mode using features from --siglip-prototype-dir.",
+    )
+    parser.add_argument(
+        "--siglip-prototype-dir",
+        type=str,
+        default="models/siglip_features",
+        help="Directory of prototype json features (one file per class).",
     )
     parser.add_argument(
         "--ingredients",
@@ -446,6 +457,8 @@ if __name__ == "__main__":
         }
         if args.classifier_name == "siglip2":
             classifier_kwargs["candidate_labels"] = _parse_str_list(args.classifier_candidate_labels)
+            classifier_kwargs["prototype"] = bool(args.siglip_prototype)
+            classifier_kwargs["prototype_dir"] = args.siglip_prototype_dir
 
         classifier = create_classifier(
             args.classifier_name,
