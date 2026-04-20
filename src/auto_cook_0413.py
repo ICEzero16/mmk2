@@ -36,6 +36,11 @@ def _unique_keep_order(items: List[str]) -> List[str]:
     return out
 
 
+def _normalize_ingredient_name(name: str) -> str:
+    # 统一名称用于匹配：去掉所有空白并转小写
+    return "".join(str(name).split()).lower()
+
+
 def _save_steps_txt(
     output_path: str,
     detected_count: int,
@@ -179,20 +184,37 @@ def detect_target_positions_once(
 
     # 按食材名逐个检测（每个食材一个碗）
     for ingredient_name in ingredient_names:
-        target_cls = str(ingredient_name)
-        if not target_cls:
+        target_cls_norm = _normalize_ingredient_name(str(ingredient_name))
+        if not target_cls_norm:
             continue
 
+        # 不在 estimator 内按类名过滤，避免 "greenPepper/green pepper" 这种命名差异导致漏检。
         results = estimator.estimate_averaged_grasp_points_with_classifier(
             detector_class_name=detector_class_name,
-            classifier_target_class_name=target_cls,
+            classifier_target_class_name=None,
             n_frames=n_frames,
-            select_top_k=1,
+            select_top_k=None,
         )
         if not results:
             continue
 
-        item = results[0]
+        matched_results: List[Dict[str, Any]] = []
+        for cur_item in results:
+            cls_info = cur_item.get("classifier", {}) or {}
+            top1_class = _normalize_ingredient_name(str(cls_info.get("top1_class", "")))
+            if top1_class == target_cls_norm:
+                matched_results.append(cur_item)
+        if not matched_results:
+            continue
+
+        item = max(
+            matched_results,
+            key=lambda x: (
+                float((x.get("classifier", {}) or {}).get("selector_score", 0.0)),
+                float((x.get("classifier", {}) or {}).get("top1_confidence", 0.0)),
+                float(x.get("confidence", 0.0)),
+            ),
+        )
         p = item.get("grasp_point_base", {})
         if not all(k in p for k in ("X", "Y", "Z")):
             continue
@@ -227,14 +249,14 @@ def select_target_positions_from_detected_results(
         return target_positions
 
     for ingredient_name in ingredient_names:
-        target_cls = str(ingredient_name).strip().lower()
+        target_cls = _normalize_ingredient_name(str(ingredient_name))
         if not target_cls:
             continue
 
         candidates: List[Dict[str, Any]] = []
         for item in detected_results:
             cls_info = item.get("classifier", {}) or {}
-            top1_class = str(cls_info.get("top1_class", "")).strip().lower()
+            top1_class = _normalize_ingredient_name(str(cls_info.get("top1_class", "")))
             if top1_class == target_cls:
                 candidates.append(item)
 
@@ -374,7 +396,7 @@ if __name__ == "__main__":
     table_point = _parse_point3(args.table_point)
     cooker_point = _parse_point3(args.cooker_point)
     grasp_x = float(args.grasp_x)
-    ingredient_names = _parse_str_list(args.ingredients)
+    ingredient_names = [_normalize_ingredient_name(x) for x in _parse_str_list(args.ingredients)]
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     save_dir = args.save_txt_dir
@@ -466,7 +488,7 @@ if __name__ == "__main__":
         cls_info = item.get("classifier", {})
         top1_class = str(cls_info.get("top1_class", "")).strip()
         if top1_class:
-            classified_items_en.append(top1_class)
+            classified_items_en.append(_normalize_ingredient_name(top1_class))
         else:
             classified_items_en.append("unknown")
     detected_count = len(classified_items_en)
@@ -488,7 +510,7 @@ if __name__ == "__main__":
 
     if not selected_items_en:
         selected_items_en = list(ingredient_names)
-    selected_items_en = _unique_keep_order(selected_items_en)
+    selected_items_en = _unique_keep_order([_normalize_ingredient_name(x) for x in selected_items_en])
     _append_steps_txt(
         save_txt_path,
         "菜品选择",
