@@ -389,6 +389,7 @@ class BowlLeftEdgeGraspEstimator:
         last_tf_warn_ts = 0.0
         last_tmat_base_cam = None
         for _ in range(frame_count):
+            print("Capturing frame for grasp estimation...")
             img_head, img_depth, _, _ = next(controller.mmk2.camera)
             if img_head is None or img_depth is None:
                 continue
@@ -419,6 +420,7 @@ class BowlLeftEdgeGraspEstimator:
             if filtered_results:
                 frame_bundles.append({"rgb_bgr": img_head, "results": filtered_results})
 
+        print("Finished capturing frames for grasp estimation.")
         if not frame_bundles:
             return []
 
@@ -462,7 +464,7 @@ class BowlLeftEdgeGraspEstimator:
                     "num_frames_merged": int(len(points)),
                 }
             )
-
+        print("[INFO] Finished Object Detection and Point Averaging. Starting Classification...")
         active_classifier = classifier or self.classifier
         if active_classifier is None and classifier_pt_path:
             active_classifier = self.create_classifier(
@@ -473,14 +475,42 @@ class BowlLeftEdgeGraspEstimator:
         if active_classifier is not None:
             ref_rgb = base_bundle["rgb_bgr"]
             ref_h, ref_w = ref_rgb.shape[:2]
+            per_item_preds: List[List[Dict[str, Any]]] = [[] for _ in merged_items]
 
-            for item in merged_items:
+            valid_indices: List[int] = []
+            valid_crops: List[np.ndarray] = []
+            for idx, item in enumerate(merged_items):
                 clamped = _clamp_bbox(item["bbox"], ref_w, ref_h)
-                preds: List[Dict[str, Any]] = []
-                if clamped is not None:
-                    x1, y1, x2, y2 = clamped
-                    crop = ref_rgb[y1:y2, x1:x2]
-                    if crop.size > 0:
+                if clamped is None:
+                    continue
+                x1, y1, x2, y2 = clamped
+                crop = ref_rgb[y1:y2, x1:x2]
+                if crop.size == 0:
+                    continue
+                valid_indices.append(idx)
+                valid_crops.append(crop)
+
+            if valid_crops:
+                batch_done = False
+                if hasattr(active_classifier, "classify_batch_and_postprocess"):
+                    try:
+                        batch_preds = active_classifier.classify_batch_and_postprocess(valid_crops)
+                        for item_idx, preds in zip(valid_indices, batch_preds):
+                            per_item_preds[item_idx] = preds if isinstance(preds, list) else []
+                        batch_done = True
+                    except Exception as e:
+                        print(f"[WARN] classify_batch_and_postprocess failed, fallback to per-item classify: {e}")
+                elif hasattr(active_classifier, "classify_batch"):
+                    try:
+                        batch_preds = active_classifier.classify_batch(valid_crops)
+                        for item_idx, preds in zip(valid_indices, batch_preds):
+                            per_item_preds[item_idx] = preds if isinstance(preds, list) else []
+                        batch_done = True
+                    except Exception as e:
+                        print(f"[WARN] classify_batch failed, fallback to per-item classify: {e}")
+
+                if not batch_done:
+                    for item_idx, crop in zip(valid_indices, valid_crops):
                         if hasattr(active_classifier, "classify_and_postprocess"):
                             preds = active_classifier.classify_and_postprocess(crop)
                         elif hasattr(active_classifier, "detect_and_postprocess"):
@@ -492,6 +522,10 @@ class BowlLeftEdgeGraspEstimator:
                                 "classifier wrapper must provide classify_and_postprocess(...) "
                                 "or detect_and_postprocess(...) or classify(...)"
                             )
+                        per_item_preds[item_idx] = preds if isinstance(preds, list) else []
+
+            for idx, item in enumerate(merged_items):
+                preds = per_item_preds[idx]
 
                 top1 = preds[0] if preds else None
                 selector_score = 0.0
@@ -536,7 +570,7 @@ class BowlLeftEdgeGraspEstimator:
         for item in merged_items:
             if "_selector_score" in item:
                 del item["_selector_score"]
-
+        print(f"Estimated {len(merged_items)} grasp points after merging and classification.")
         return merged_items
 
     @staticmethod

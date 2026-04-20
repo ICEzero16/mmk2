@@ -70,6 +70,18 @@ def _save_steps_txt(
             f.write(f"{name}, {weight}\n")
 
 
+def _append_steps_txt(
+    output_path: str,
+    section: str,
+    lines: List[str],
+) -> None:
+    with open(output_path, "a", encoding="utf-8") as f:
+        f.write(f"[{section}]\n")
+        for line in lines:
+            f.write(f"{line}\n")
+        f.write("\n")
+
+
 def _draw_detect_results_once(
     controller,
     selected_results_by_name: Dict[str, Dict[str, Any]],
@@ -198,6 +210,63 @@ def detect_target_positions_once(
     return target_positions
 
 
+def select_target_positions_from_detected_results(
+    controller,
+    detected_results: List[Dict[str, Any]],
+    ingredient_names: List[str],
+    display: bool = False,
+) -> Dict[str, Dict[str, float]]:
+    """
+    从已检测结果中按食材名筛选目标 base 坐标，避免重复检测。
+    若同名候选有多个，优先选择 classifier.selector_score 更高的。
+    """
+    target_positions: Dict[str, Dict[str, float]] = {}
+    selected_results_by_name: Dict[str, Dict[str, Any]] = {}
+
+    if not detected_results or not ingredient_names:
+        return target_positions
+
+    for ingredient_name in ingredient_names:
+        target_cls = str(ingredient_name).strip().lower()
+        if not target_cls:
+            continue
+
+        candidates: List[Dict[str, Any]] = []
+        for item in detected_results:
+            cls_info = item.get("classifier", {}) or {}
+            top1_class = str(cls_info.get("top1_class", "")).strip().lower()
+            if top1_class == target_cls:
+                candidates.append(item)
+
+        if not candidates:
+            continue
+
+        best_item = max(
+            candidates,
+            key=lambda x: (
+                float((x.get("classifier", {}) or {}).get("selector_score", 0.0)),
+                float((x.get("classifier", {}) or {}).get("top1_confidence", 0.0)),
+                float(x.get("confidence", 0.0)),
+            ),
+        )
+
+        p = best_item.get("grasp_point_base", {})
+        if not all(k in p for k in ("X", "Y", "Z")):
+            continue
+
+        target_positions[str(ingredient_name)] = {
+            "X": float(p["X"]),
+            "Y": float(p["Y"]),
+            "Z": float(p["Z"]),
+        }
+        selected_results_by_name[str(ingredient_name)] = best_item
+
+    if display and selected_results_by_name:
+        _draw_detect_results_once(controller, selected_results_by_name)
+
+    return target_positions
+
+
 def bowl_to_cooker_and_back(
     controller,
     estimator: BowlLeftEdgeGraspEstimator,
@@ -278,7 +347,7 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--classifier-candidate-labels",
         type=str,
-        default="potato,lotus root,green pepper,yellow pepper,red pepper,garlic,ginger,empty bowl",
+        default="potato,lotus root,green pepper,yellow pepper,garlic,carrot,empty bowl",
         help="Comma-separated labels for zero-shot classifier (siglip2).",
     )
     parser.add_argument(
@@ -288,12 +357,12 @@ def build_argparser() -> argparse.ArgumentParser:
         help="Comma separated ingredient list. Example: potato,garlic,pepper",
     )
     parser.add_argument(
-        "--detect-n-frames", type=int, default=5
+        "--detect-n-frames", type=int, default=3
     )
     parser.add_argument("--display-detect", action="store_true")
-    parser.add_argument("--table-point", type=str, default="1.2119938117168298,0.4697417770343299,0.0")
-    parser.add_argument("--cooker-point", type=str, default="0.659216330943435,3.345175121951315,3.101628228026731")
-    parser.add_argument("--grasp-x", type=float, default=1.2119)
+    parser.add_argument("--table-point", type=str, default="0.0, 0.0, 0.0")
+    parser.add_argument("--cooker-point", type=str, default="-0.6145861135621976, -0.33171273409105734, 3.1351775713836068")
+    parser.add_argument("--grasp-x", type=float, default=0.0)
     parser.add_argument("--target-dish", type=str, default="", help="Optional target dish for rule selector")
     parser.add_argument("--save-txt-dir", type=str, default="weights", help="Directory to save step summary txt")
     return parser
@@ -306,6 +375,28 @@ if __name__ == "__main__":
     cooker_point = _parse_point3(args.cooker_point)
     grasp_x = float(args.grasp_x)
     ingredient_names = _parse_str_list(args.ingredients)
+
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    save_dir = args.save_txt_dir
+    if not os.path.isabs(save_dir):
+        save_dir = os.path.join(base_dir, save_dir)
+    os.makedirs(save_dir, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    save_txt_path = os.path.join(save_dir, f"cook_steps_{timestamp}.txt")
+    with open(save_txt_path, "w", encoding="utf-8") as f:
+        f.write(f"[开始时间]\n{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+    _append_steps_txt(
+        save_txt_path,
+        "参数",
+        [
+            f"detector_model_path={args.detector_model_path}",
+            f"classifier_name={args.classifier_name}",
+            f"classifier_model_path={args.classifier_model_path}",
+            f"target_dish={args.target_dish}",
+            f"detect_n_frames={args.detect_n_frames}",
+            f"ingredients={', '.join(ingredient_names)}",
+        ],
+    )
 
     controller = MMK2Controller()
 
@@ -353,8 +444,8 @@ if __name__ == "__main__":
     controller.mmk2.set_robot_spine(0)
     time.sleep(1)
 
-    from cook.app import PhoneController
-    from cook.cook_process import run_cook_process_third
+    # from cook.app import PhoneController
+    # from cook.cook_process import run_cook_process_third
 
     # phonectl = PhoneController()
     # phonectl.start_free_cook()
@@ -379,6 +470,14 @@ if __name__ == "__main__":
         else:
             classified_items_en.append("unknown")
     detected_count = len(classified_items_en)
+    _append_steps_txt(
+        save_txt_path,
+        "目标检测与分类",
+        [
+            f"detected_count={detected_count}",
+            f"classified_items={', '.join(classified_items_en) if classified_items_en else '(empty)'}",
+        ],
+    )
 
     target_dish = args.target_dish.strip() or None
     rule_result = select_recipe_from_ingredients(classified_items_en, target_dish=target_dish)
@@ -390,15 +489,33 @@ if __name__ == "__main__":
     if not selected_items_en:
         selected_items_en = list(ingredient_names)
     selected_items_en = _unique_keep_order(selected_items_en)
+    _append_steps_txt(
+        save_txt_path,
+        "菜品选择",
+        [
+            f"selected_items={', '.join(selected_items_en) if selected_items_en else '(empty)'}",
+            f"required_roles_filled={required_roles_filled}",
+            f"required_roles_total={required_roles_total}",
+            f"unable_to_make={int(unable_to_make)}",
+        ],
+    )
 
     done_status_list = [0] * len(selected_items_en)
-    filted_target_positions = detect_target_positions_once(
+    filted_target_positions = select_target_positions_from_detected_results(
         controller=controller,
-        estimator=estimator,
-        detector_class_name=args.detector_class_name,
+        detected_results=all_detected_results,
         ingredient_names=selected_items_en,
-        n_frames=max(1, int(args.detect_n_frames)),
         display=bool(args.display_detect),
+    )
+    found_items = [name for name in selected_items_en if name in filted_target_positions]
+    missing_items = [name for name in selected_items_en if name not in filted_target_positions]
+    _append_steps_txt(
+        save_txt_path,
+        "初次目标筛选",
+        [
+            f"found={', '.join(found_items) if found_items else '(none)'}",
+            f"missing={', '.join(missing_items) if missing_items else '(none)'}",
+        ],
     )
     tmat_base2world = controller.tmat_base2world
     weight_results: List[Dict[str, Any]] = []
@@ -409,6 +526,11 @@ if __name__ == "__main__":
 
         if current_target_position is None:
             print(f"[WARN] 初次检测未找到食材 {ingredient_name_en}，跳过该食材。")
+            _append_steps_txt(
+                save_txt_path,
+                f"食材步骤-{ingredient_name_en}",
+                ["status=skip_no_target"],
+            )
             continue
 
         current_target_world_position = (
@@ -434,9 +556,24 @@ if __name__ == "__main__":
             detect_n_frames=max(1, int(args.detect_n_frames)),
         )
         if not success:
+            _append_steps_txt(
+                save_txt_path,
+                f"食材步骤-{ingredient_name_en}",
+                ["status=grasp_or_place_failed"],
+            )
             continue
 
         done_status_list[idx] = 1
+        weight_results.append({"name": ingredient_name_en, "weight": 0})
+        _append_steps_txt(
+            save_txt_path,
+            f"食材步骤-{ingredient_name_en}",
+            [
+                "status=done",
+                f"target_base=({current_target_position['X']:.4f}, {current_target_position['Y']:.4f}, {current_target_position['Z']:.4f})",
+                "weight=0",
+            ],
+        )
         # try:
         #     weight = float(phonectl.read_weight())
         #     print(f"{ingredient_name_en} 重量: {weight} g")
@@ -451,21 +588,19 @@ if __name__ == "__main__":
         # except Exception as e:
         #     print(f"归零失败: {e}")
 
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    save_dir = args.save_txt_dir
-    if not os.path.isabs(save_dir):
-        save_dir = os.path.join(base_dir, save_dir)
-    os.makedirs(save_dir, exist_ok=True)
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    save_txt_path = os.path.join(save_dir, f"cook_steps_{timestamp}.txt")
-    _save_steps_txt(
-        output_path=save_txt_path,
-        detected_count=detected_count,
-        classified_items_en=classified_items_en,
-        selected_items_en=selected_items_en,
-        weight_results=weight_results,
-        unable_to_make=unable_to_make,
+    _append_steps_txt(
+        save_txt_path,
+        "重量",
+        [f"{name}, {next((x.get('weight', 0) for x in weight_results if x.get('name') == name), 0)}" for name in selected_items_en],
+    )
+    _append_steps_txt(
+        save_txt_path,
+        "流程结束",
+        [
+            f"done_count={sum(done_status_list)}",
+            f"total_selected={len(selected_items_en)}",
+            f"end_time={datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        ],
     )
     print(f"[INFO] 流程记录已保存到: {save_txt_path}")
 

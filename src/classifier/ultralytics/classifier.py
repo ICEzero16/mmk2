@@ -38,3 +38,37 @@ class UltralyticsClassifier:
                 }
             )
         return predictions
+
+    def classify_batch(self, images):
+        if not images:
+            return []
+
+        results = self.model.predict(source=images, verbose=False)
+        outputs = []
+        for result in results:
+            probs = getattr(result, "probs", None)
+            if probs is None:
+                outputs.append([])
+                continue
+
+            names = result.names if hasattr(result, "names") else getattr(self.model, "names", {})
+            data = probs.data.detach().cpu().numpy() if hasattr(probs.data, "detach") else np.array(probs.data)
+            if data.size == 0:
+                outputs.append([])
+                continue
+
+            order = np.argsort(-data)
+            predictions = []
+            for cls_id in order.tolist():
+                cls_idx = int(cls_id)
+                score = float(data[cls_idx])
+                cls_name = str(names.get(cls_idx, cls_idx))
+                predictions.append(
+                    {
+                        "class_id": cls_idx,
+                        "class": cls_name,
+                        "confidence": score,
+                    }
+                )
+            outputs.append(predictions)
+        return outputs

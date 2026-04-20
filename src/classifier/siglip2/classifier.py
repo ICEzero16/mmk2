@@ -85,7 +85,20 @@ class Siglip2ZeroShotClassifier:
     def classify(self, image):
         pil_image = _to_rgb_pil(image)
         outputs = self.model(pil_image, candidate_labels=self.candidate_labels)
+        return self._format_outputs(outputs)
 
+    def classify_batch(self, images):
+        if not images:
+            return []
+
+        pil_images = [_to_rgb_pil(img) for img in images]
+        outputs = self.model(pil_images, candidate_labels=self.candidate_labels)
+        if isinstance(outputs, dict):
+            outputs = [outputs]
+
+        return [self._format_outputs(items) for items in outputs]
+
+    def _format_outputs(self, outputs):
         predictions = []
         for item in outputs:
             label = str(item.get("label", "unknown"))

@@ -44,6 +44,11 @@ class ClassifierWrapper:
     def classify(self, image):
         return self.classifier.classify(image)
 
+    def classify_batch(self, images):
+        if hasattr(self.classifier, "classify_batch"):
+            return self.classifier.classify_batch(images)
+        return [self.classify(image) for image in images]
+
     def postprocess(self, predictions, **kwargs):
         if self.postprocessor is None:
             return predictions
@@ -57,6 +62,10 @@ class ClassifierWrapper:
     # Compatibility alias with detector wrapper style.
     def detect_and_postprocess(self, image, **kwargs):
         return self.classify_and_postprocess(image, **kwargs)
+
+    def classify_batch_and_postprocess(self, images, **kwargs):
+        batch_predictions = self.classify_batch(images)
+        return [self.postprocess(predictions, **kwargs) for predictions in batch_predictions]
 
 
 def create_classifier(classifier_name: str, post_kwargs=None, **kwargs):
