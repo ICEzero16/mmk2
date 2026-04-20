@@ -185,9 +185,26 @@ class Siglip2ZeroShotClassifier:
         return labels, proto_mat
 
     def _encode_images(self, pil_images: List[Image.Image]) -> np.ndarray:
+        def _to_feature_tensor(output):
+            if self._torch.is_tensor(output):
+                return output
+            if hasattr(output, "image_embeds") and self._torch.is_tensor(output.image_embeds):
+                return output.image_embeds
+            if hasattr(output, "pooler_output") and self._torch.is_tensor(output.pooler_output):
+                return output.pooler_output
+            if hasattr(output, "last_hidden_state") and self._torch.is_tensor(output.last_hidden_state):
+                return output.last_hidden_state[:, 0, :]
+            raise TypeError(f"Unsupported model output type for feature extraction: {type(output)}")
+
+        model_device = next(self._embed_model.parameters()).device
         with self._torch.no_grad():
             inputs = self._processor(images=pil_images, return_tensors="pt")
-            image_features = self._embed_model.get_image_features(**inputs)
+            inputs = {k: v.to(model_device) for k, v in inputs.items()}
+            if hasattr(self._embed_model, "get_image_features"):
+                raw = self._embed_model.get_image_features(**inputs)
+            else:
+                raw = self._embed_model(**inputs)
+            image_features = _to_feature_tensor(raw)
             image_features = image_features.detach().cpu().numpy().astype(np.float32)
         norms = np.linalg.norm(image_features, axis=1, keepdims=True) + 1e-12
         return image_features / norms
