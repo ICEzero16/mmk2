@@ -9,8 +9,32 @@ import numpy as np
 
 from classifier import create_classifier
 from detector import create_detector
+from cook.select_recipe.rule import select_recipe_from_ingredients
 from grasp_bowl_left_edge import BowlLeftEdgeGraspEstimator, _project_base_point_to_pixel
 from robot.mmk2_controller import MMK2Controller
+
+
+INGREDIENT_EN2ZH = {
+    "potato": "土豆",
+    "lotus root": "藕",
+    "green pepper": "青椒",
+    "yellow pepper": "黄椒",
+    "red pepper": "红椒",
+    "garlic": "大蒜",
+    "ginger": "姜",
+    "empty bowl": "空碗",
+    "greenpepper": "青椒",
+}
+INGREDIENT_ZH2EN = {
+    "土豆": "potato",
+    "藕": "lotus root",
+    "青椒": "green pepper",
+    "黄椒": "yellow pepper",
+    "红椒": "red pepper",
+    "大蒜": "garlic",
+    "姜": "ginger",
+    "空碗": "empty bowl",
+}
 
 
 def _parse_str_list(text: str) -> List[str]:
@@ -23,6 +47,58 @@ def _parse_point3(text: str) -> List[float]:
     if len(vals) != 3:
         raise ValueError("point must be in format: x,y,theta")
     return [float(vals[0]), float(vals[1]), float(vals[2])]
+
+
+def _to_ingredient_zh(name: str) -> str:
+    key = str(name).strip()
+    if not key:
+        return ""
+    key_lower = key.lower()
+    return INGREDIENT_EN2ZH.get(key_lower, key)
+
+
+def _to_ingredient_en(name: str) -> str:
+    key = str(name).strip()
+    if not key:
+        return ""
+    key_lower = key.lower()
+    if key in INGREDIENT_ZH2EN:
+        return INGREDIENT_ZH2EN[key]
+    return INGREDIENT_ZH2EN.get(key_lower, key_lower)
+
+
+def _unique_keep_order(items: List[str]) -> List[str]:
+    seen = set()
+    out: List[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _save_steps_txt(
+    output_path: str,
+    detected_count: int,
+    classified_items_zh: List[str],
+    selected_items_zh: List[str],
+    weight_results: List[Dict[str, Any]],
+) -> None:
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write("[目标检测]\n")
+        f.write(f"{int(detected_count)}\n")
+
+        f.write("[图片分类]\n")
+        f.write(", ".join(classified_items_zh) + "\n")
+
+        f.write("[选择菜品]\n")
+        f.write(", ".join(selected_items_zh) + "\n")
+
+        f.write("[重量]\n")
+        for item in weight_results:
+            name = str(item.get("name", ""))
+            weight = item.get("weight", 0)
+            f.write(f"{name}, {weight}\n")
 
 
 def _draw_detect_results_once(
@@ -226,14 +302,14 @@ def bowl_to_cooker_and_back(
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Auto cook flow with new bowl detector/classifier pipeline.")
     parser.add_argument("--detector-model-path", type=str, default="models/best.pt")
-    parser.add_argument("--detector-conf-thres", type=float, default=0.55)
+    parser.add_argument("--detector-conf-thres", type=float, default=0.8)
     parser.add_argument("--detector-class-name", type=str, default="bowl")
     parser.add_argument("--classifier-name", type=str, default="ultralytics", choices=("ultralytics", "siglip2"))
     parser.add_argument("--classifier-model-path", type=str, default=None)
     parser.add_argument(
         "--classifier-candidate-labels",
         type=str,
-        default="potato,lotus root,green pepper,yellow pepper,red pepper,garlic,ginger",
+        default="potato,lotus root,green pepper,yellow pepper,red pepper,garlic,ginger,empty bowl",
         help="Comma-separated labels for zero-shot classifier (siglip2).",
     )
     parser.add_argument(
@@ -249,11 +325,12 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--table-point", type=str, default="1.2119938117168298,0.4697417770343299,0.0")
     parser.add_argument("--cooker-point", type=str, default="0.659216330943435,3.345175121951315,3.101628228026731")
     parser.add_argument("--grasp-x", type=float, default=1.2119)
+    parser.add_argument("--target-dish", type=str, default="", help="Optional target dish for rule selector")
+    parser.add_argument("--save-txt-dir", type=str, default="weights", help="Directory to save step summary txt")
     return parser
 
 
 if __name__ == "__main__":
-    exit(0)
     args = build_argparser().parse_args()
 
     table_point = _parse_point3(args.table_point)
@@ -313,28 +390,56 @@ if __name__ == "__main__":
     phonectl = PhoneController()
     phonectl.start_free_cook()
     phonectl.open_lid()
+    phonectl.open_weight_popup()
 
     controller.move_to(table_point)
     time.sleep(1)
 
-    done_status_list = [0] * len(ingredient_names)
+    all_detected_results = estimator.estimate_averaged_grasp_points_with_classifier(
+        detector_class_name=args.detector_class_name,
+        classifier_target_class_name=None,
+        n_frames=max(1, int(args.detect_n_frames)),
+        select_top_k=None,
+    )
+    classified_items_en: List[str] = []
+    for item in all_detected_results:
+        cls_info = item.get("classifier", {})
+        top1_class = str(cls_info.get("top1_class", "")).strip()
+        if top1_class:
+            classified_items_en.append(top1_class)
+        else:
+            classified_items_en.append("unknown")
+    classified_items_zh = [_to_ingredient_zh(x) for x in classified_items_en]
+    detected_count = len(classified_items_zh)
+
+    target_dish = args.target_dish.strip() or None
+    rule_result = select_recipe_from_ingredients(classified_items_zh, target_dish=target_dish)
+    selected_items_zh = list(rule_result.get("selected_ingredients", []) or [])
+
+    if not selected_items_zh:
+        selected_items_zh = [_to_ingredient_zh(x) for x in ingredient_names]
+    selected_items_zh = _unique_keep_order(selected_items_zh)
+    selected_items_en = [_to_ingredient_en(x) for x in selected_items_zh]
+
+    done_status_list = [0] * len(selected_items_en)
     filted_target_positions = detect_target_positions_once(
         controller=controller,
         estimator=estimator,
         detector_class_name=args.detector_class_name,
-        ingredient_names=ingredient_names,
+        ingredient_names=selected_items_en,
         n_frames=max(1, int(args.detect_n_frames)),
         display=bool(args.display_detect),
     )
     tmat_base2world = controller.tmat_base2world
-    weight_results = []
+    weight_results: List[Dict[str, Any]] = []
 
-    for idx in range(len(ingredient_names)):
-        ingredient_name = ingredient_names[idx]
-        current_target_position = filted_target_positions.get(ingredient_name, None)
+    for idx in range(len(selected_items_en)):
+        ingredient_name_en = selected_items_en[idx]
+        ingredient_name_zh = selected_items_zh[idx] if idx < len(selected_items_zh) else _to_ingredient_zh(ingredient_name_en)
+        current_target_position = filted_target_positions.get(ingredient_name_en, None)
 
         if current_target_position is None:
-            print(f"[WARN] 初次检测未找到食材 {ingredient_name}，跳过该食材。")
+            print(f"[WARN] 初次检测未找到食材 {ingredient_name_zh}，跳过该食材。")
             continue
 
         current_target_world_position = (
@@ -349,13 +454,13 @@ if __name__ == "__main__":
             )
         )[:3]
 
-        print(f"找到食材 {ingredient_name} 的碗")
+        print(f"找到食材 {ingredient_name_zh} 的碗")
 
         success = bowl_to_cooker_and_back(
             controller=controller,
             estimator=estimator,
             bowl_world_pose=current_target_world_position,
-            ingredient_name=ingredient_name,
+            ingredient_name=ingredient_name_en,
             detector_class_name=args.detector_class_name,
             detect_n_frames=max(1, int(args.detect_n_frames)),
         )
@@ -363,9 +468,39 @@ if __name__ == "__main__":
             continue
 
         done_status_list[idx] = 1
+        try:
+            weight = float(phonectl.read_weight())
+            print(f"{ingredient_name_zh} 重量: {weight} g")
+        except Exception as e:
+            print(f"读取 {ingredient_name_zh} 重量失败: {e}")
+            weight = 0.0
+
+        weight_results.append({"name": ingredient_name_zh, "weight": weight})
+
+        try:
+            phonectl.zero_weight()
+        except Exception as e:
+            print(f"归零失败: {e}")
+
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    save_dir = args.save_txt_dir
+    if not os.path.isabs(save_dir):
+        save_dir = os.path.join(base_dir, save_dir)
+    os.makedirs(save_dir, exist_ok=True)
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    save_txt_path = os.path.join(save_dir, f"cook_steps_{timestamp}.txt")
+    _save_steps_txt(
+        output_path=save_txt_path,
+        detected_count=detected_count,
+        classified_items_zh=classified_items_zh,
+        selected_items_zh=selected_items_zh,
+        weight_results=weight_results,
+    )
+    print(f"[INFO] 流程记录已保存到: {save_txt_path}")
 
 
     # controller.move_by_base("backward", duration=2000)
     # time.sleep(2)
     # controller.mmk2.reset_stop()
-    # phonectl.close_weight_popup()
+    phonectl.close_weight_popup()
