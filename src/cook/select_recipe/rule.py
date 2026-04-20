@@ -6,24 +6,24 @@ from typing import Dict, List, Optional
 class DishIngredientSelector:
     def __init__(self) -> None:
         self.recipe_templates: Dict[str, Dict[str, List[str]]] = {
-            "青椒土豆": {
-                "main": ["土豆"],
-                "pepper": ["青椒", "黄椒", "红椒"],
-                "aromatic": ["大蒜", "姜"],
+            "Green Pepper Potato": {
+                "main": ["potato"],
+                "pepper": ["green pepper", "yellow pepper", "red pepper"],
+                "aromatic": ["garlic", "ginger"],
             },
-            "红椒藕片": {
-                "main": ["藕"],
-                "pepper": ["红椒", "黄椒", "青椒"],
-                "aromatic": ["大蒜", "姜"],
+            "Red Pepper Lotus Root": {
+                "main": ["lotus root"],
+                "pepper": ["red pepper", "yellow pepper", "green pepper"],
+                "aromatic": ["garlic", "ginger"],
             }
         }
         self.required_roles: Dict[str, List[str]] = {
-            "青椒土豆": ["main", "pepper"],
-            "红椒藕片": ["main", "pepper"],
+            "Green Pepper Potato": ["main", "pepper"],
+            "Red Pepper Lotus Root": ["main", "pepper"],
         }
         self.optional_roles: Dict[str, List[str]] = {
-            "青椒土豆": ["aromatic"],
-            "红椒藕片": ["aromatic"],
+            "Green Pepper Potato": ["aromatic"],
+            "Red Pepper Lotus Root": ["aromatic"],
         }
 
     def select(self, observed: List[str], target_dish: str) -> List[str]:
