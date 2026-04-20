@@ -1,5 +1,6 @@
+import json
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -53,6 +54,8 @@ class Siglip2ZeroShotClassifier:
         candidate_labels: Optional[List[str]] = None,
         local_files_only: Optional[bool] = None,
         device: Optional[int] = None,
+        prototype: bool = False,
+        prototype_dir: Optional[str] = None,
     ):
         try:
             from transformers import pipeline as hf_pipeline
@@ -68,21 +71,31 @@ class Siglip2ZeroShotClassifier:
         if local_files_only is None:
             local_files_only = bool(DEFAULT_SIGLIP2_CLS_CONFIG["local_files_only"])
 
-        if not candidate_labels:
-            raise ValueError("candidate_labels cannot be empty for zero-shot classification")
-
-        self.candidate_labels = [str(x) for x in candidate_labels]
-        self._label_to_idx = {label: idx for idx, label in enumerate(self.candidate_labels)}
+        self.prototype = bool(prototype)
         self.model_ref = _resolve_model_ref(str(model_path))
+        self.candidate_labels = [str(x) for x in (candidate_labels or [])]
 
-        self.model = hf_pipeline(
-            task="zero-shot-image-classification",
-            model=self.model_ref,
-            local_files_only=bool(local_files_only),
-            device=device,
-        )
+        if self.prototype:
+            self._init_prototype_backend(
+                local_files_only=bool(local_files_only),
+                prototype_dir=prototype_dir,
+            )
+        else:
+            if not self.candidate_labels:
+                raise ValueError("candidate_labels cannot be empty for zero-shot classification")
+            self._label_to_idx = {label: idx for idx, label in enumerate(self.candidate_labels)}
+            self.model = hf_pipeline(
+                task="zero-shot-image-classification",
+                model=self.model_ref,
+                local_files_only=bool(local_files_only),
+                device=device,
+            )
 
     def classify(self, image):
+        if self.prototype:
+            features = self._encode_images([_to_rgb_pil(image)])
+            return self._classify_from_features(features[0])
+
         pil_image = _to_rgb_pil(image)
         outputs = self.model(pil_image, candidate_labels=self.candidate_labels)
         return self._format_outputs(outputs)
@@ -91,12 +104,114 @@ class Siglip2ZeroShotClassifier:
         if not images:
             return []
 
+        if self.prototype:
+            pil_images = [_to_rgb_pil(img) for img in images]
+            features = self._encode_images(pil_images)
+            return [self._classify_from_features(features[i]) for i in range(features.shape[0])]
+
         pil_images = [_to_rgb_pil(img) for img in images]
         outputs = self.model(pil_images, candidate_labels=self.candidate_labels)
         if isinstance(outputs, dict):
             outputs = [outputs]
 
         return [self._format_outputs(items) for items in outputs]
+
+    def _init_prototype_backend(
+        self,
+        local_files_only: bool,
+        prototype_dir: Optional[str],
+    ) -> None:
+        try:
+            import torch
+            from transformers import AutoModel, AutoProcessor
+        except ImportError as exc:
+            raise ImportError(
+                "Prototype mode requires 'transformers' and 'torch'."
+            ) from exc
+
+        if prototype_dir is None:
+            prototype_dir = "models/siglip_features"
+
+        self._torch = torch
+        self._processor = AutoProcessor.from_pretrained(
+            self.model_ref,
+            local_files_only=bool(local_files_only),
+        )
+        self._embed_model = AutoModel.from_pretrained(
+            self.model_ref,
+            local_files_only=bool(local_files_only),
+        )
+        self._embed_model.eval()
+
+        self._prototype_labels, self._prototype_vectors = self._load_prototypes(prototype_dir)
+        self._label_to_idx = {label: idx for idx, label in enumerate(self._prototype_labels)}
+
+    def _load_prototypes(self, prototype_dir: str) -> Tuple[List[str], np.ndarray]:
+        root = Path(prototype_dir)
+        if not root.exists():
+            raise FileNotFoundError(f"prototype_dir not found: {prototype_dir}")
+
+        labels: List[str] = []
+        vectors: List[np.ndarray] = []
+        files = sorted(root.glob("*.json"))
+        if not files:
+            raise ValueError(f"no prototype json found in: {prototype_dir}")
+
+        for fp in files:
+            with fp.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            label = str(data.get("class", data.get("label", fp.stem)))
+            raw_features = None
+            if isinstance(data.get("features"), list):
+                raw_features = data.get("features")
+            elif isinstance(data.get("embeddings"), list):
+                raw_features = data.get("embeddings")
+            elif isinstance(data.get("prototype"), list):
+                raw_features = [data.get("prototype")]
+            elif isinstance(data, list):
+                raw_features = data
+
+            if not raw_features:
+                raise ValueError(f"prototype json has no valid features: {fp}")
+
+            arr = np.asarray(raw_features, dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+            if arr.ndim != 2 or arr.shape[1] <= 0:
+                raise ValueError(f"invalid feature shape in {fp}: {arr.shape}")
+
+            mean_vec = arr.mean(axis=0)
+            norm = np.linalg.norm(mean_vec) + 1e-12
+            mean_vec = mean_vec / norm
+
+            labels.append(label)
+            vectors.append(mean_vec.astype(np.float32))
+
+        proto_mat = np.stack(vectors, axis=0)
+        return labels, proto_mat
+
+    def _encode_images(self, pil_images: List[Image.Image]) -> np.ndarray:
+        with self._torch.no_grad():
+            inputs = self._processor(images=pil_images, return_tensors="pt")
+            image_features = self._embed_model.get_image_features(**inputs)
+            image_features = image_features.detach().cpu().numpy().astype(np.float32)
+        norms = np.linalg.norm(image_features, axis=1, keepdims=True) + 1e-12
+        return image_features / norms
+
+    def _classify_from_features(self, image_feature: np.ndarray) -> List[Dict[str, float]]:
+        sims = self._prototype_vectors @ image_feature  # cosine similarity
+        order = np.argsort(-sims)
+        predictions = []
+        for idx in order.tolist():
+            predictions.append(
+                {
+                    "class_id": int(idx),
+                    "class": str(self._prototype_labels[idx]),
+                    "confidence": float(sims[idx]),
+                }
+            )
+        return predictions
 
     def _format_outputs(self, outputs):
         predictions = []

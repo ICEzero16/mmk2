@@ -60,6 +60,8 @@ class InferenceService:
         classifier_name: str,
         classifier_model_path: str,
         classifier_candidate_labels: Optional[List[str]],
+        siglip_prototype: bool = False,
+        siglip_prototype_dir: Optional[str] = None,
     ) -> None:
         self.detector = create_detector(
             "yolo",
@@ -75,6 +77,9 @@ class InferenceService:
         classifier_kwargs: Dict[str, Any] = {"model_path": classifier_model_path}
         if classifier_name == "siglip2" and classifier_candidate_labels:
             classifier_kwargs["candidate_labels"] = classifier_candidate_labels
+        if classifier_name == "siglip2":
+            classifier_kwargs["prototype"] = bool(siglip_prototype)
+            classifier_kwargs["prototype_dir"] = siglip_prototype_dir
 
         self.classifier = create_classifier(
             classifier_name,
@@ -226,6 +231,8 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--detector-conf-thres", type=float, default=0.8)
     parser.add_argument("--classifier-name", type=str, default="ultralytics", choices=("ultralytics", "siglip2"))
     parser.add_argument("--classifier-model-path", type=str, default="models/best_cls.pt")
+    parser.add_argument("--siglip-prototype", action="store_true")
+    parser.add_argument("--siglip-prototype-dir", type=str, default="models/siglip_features")
     parser.add_argument(
         "--classifier-candidate-labels",
         type=str,
@@ -244,6 +251,8 @@ def main() -> None:
         classifier_name=args.classifier_name,
         classifier_model_path=args.classifier_model_path,
         classifier_candidate_labels=labels,
+        siglip_prototype=bool(args.siglip_prototype),
+        siglip_prototype_dir=args.siglip_prototype_dir,
     )
 
     server = ThreadingHTTPServer((args.host, int(args.port)), InferenceHandler)
