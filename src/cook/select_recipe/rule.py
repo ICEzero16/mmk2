@@ -15,15 +15,41 @@ class DishIngredientSelector:
                 "main": ["lotusroot"],
                 "pepper": ["redpepper", "yellowpepper", "greenpepper"],
                 "aromatic": ["garlic", "ginger"],
+            },
+            "GreenGarlicCarrot": {
+                "main": ["carrot"],
+                "aromatic": ["greengarlic"],
+            },
+            "ThreeDelicacies": {
+                "main": ["potato"],
+                "pepper" : ["greenpepper"],
+                "eggplant" : ["eggplant"],
+                "aromatic": ["garlic", "ginger"],
+            },
+            "Salad": {
+                "purplecabbage": ["purplecabbage"],
+                "cucumber": ["cucumber"],
+                "lettuce": ["lettuce"],
+                "greenpepper": ["greenpepper"],
+            },
+            "Broccoli":{
+                "main": ["broccoli"],
+                "aromatic": ["garlic", "ginger"],
             }
         }
         self.required_roles: Dict[str, List[str]] = {
             "GreenPepperPotato": ["main", "pepper"],
             "RedPepperLotusRoot": ["main", "pepper"],
+            "GreenGarlicCarrot": ["main", "aromatic"],
+            "ThreeDelicacies": ["main", "pepper", "eggplant"],
+            "Salad": ["purplecabbage", "cucumber", "lettuce", "greenpepper"],
+            "Broccoli": ["main"],
         }
         self.optional_roles: Dict[str, List[str]] = {
             "GreenPepperPotato": ["aromatic"],
             "RedPepperLotusRoot": ["aromatic"],
+            "ThreeDelicacies": ["aromatic"],
+            "Broccoli": ["aromatic"],
         }
 
     def select(self, observed: List[str], target_dish: str) -> List[str]:
