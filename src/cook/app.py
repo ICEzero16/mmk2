@@ -84,8 +84,8 @@ class PhoneController():
         """
         点击归零并确认成功
         """
-        if not self.is_weight_popup():
-            raise RuntimeError("当前不在称重窗口，无法归零")
+        # if not self.is_weight_popup():
+        #     raise RuntimeError("当前不在称重窗口，无法归零")
 
         print("[ACTION] 点击归零")
         self.d.xpath('//*[@text="归零"]/..').click()
