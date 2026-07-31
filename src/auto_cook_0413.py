@@ -321,13 +321,14 @@ def bowl_to_cooker_and_back(
     arm_type = "left_arm"
     grasp_angle = {"x": 0.0, "y": 90.0, "z": 0.0}
 
-    bowl_medium_world_y = bowl_world_pose[1] - 0.13
-    bowl_medium_world_x = grasp_x
+    bowl_medium_world_y = bowl_world_pose[1] - 0.4
+    # bowl_medium_world_x = grasp_x
+    bowl_medium_world_x = bowl_world_pose[0]
 
     print("BOWL WORLD POSE:", bowl_world_pose, "INGREDIENT:", ingredient_name)
     print(bowl_medium_world_x, bowl_medium_world_y)
 
-    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])
+    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 1.57])
     time.sleep(2)
 
     current_detected = detect_target_positions_once(
@@ -351,7 +352,7 @@ def bowl_to_cooker_and_back(
     )
 
     print("[INFO] GRASP DONE")
-    controller.mmk2.set_robot_spine(-0.13)
+    controller.mmk2.set_robot_spine(-0.1)
     controller.set_head_pose(0.0, 0.0)
     controller.mmk2.back_arm(arm_type="left_arm")
     controller.move_by_base("backward", duration=1000)
@@ -368,7 +369,7 @@ def bowl_to_cooker_and_back(
     controller.move_by_base("backward", duration=1000)
     time.sleep(1)
 
-    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 0])
+    controller.move_to([bowl_medium_world_x, bowl_medium_world_y, 1.57]) ## 必须基于抓取的实际角度来调整（暂时是面朝桌子的角度）
     controller.set_head_pose(0, -1.08)
 
     place_pose = {
@@ -416,8 +417,8 @@ def build_argparser() -> argparse.ArgumentParser:
         "--detect-n-frames", type=int, default=3
     )
     parser.add_argument("--display-detect", action="store_true")
-    parser.add_argument("--table-point", type=str, default="0.0, 0.0, 0.0")
-    parser.add_argument("--cooker-point", type=str, default="-0.6145861135621976, -0.33171273409105734, 3.1351775713836068")
+    parser.add_argument("--table-point", type=str, default="0.42801621936358913, 0.11383477869753995, 1.5735453152802443")
+    parser.add_argument("--cooker-point", type=str, default="0.3546550511792646, -0.16139907866465208, -1.6362800603738403")
     parser.add_argument("--grasp-x", type=float, default=0.0)
     parser.add_argument("--target-dish", type=str, default="", help="Optional target dish for rule selector")
     parser.add_argument("--save-txt-dir", type=str, default="weights", help="Directory to save step summary txt")
@@ -516,7 +517,7 @@ if __name__ == "__main__":
     time.sleep(1)
 
     # from cook.app import PhoneController
-    # from cook.cook_process import run_cook_process_third
+    # from cook.cook_process import run_cook_process_three
 
     # phonectl = PhoneController()
     # phonectl.start_free_cook()
@@ -648,29 +649,33 @@ if __name__ == "__main__":
 
         done_status_list[idx] = 1
         weight_results.append({"name": ingredient_name_en, "weight": 0})
-        _append_steps_txt(
-            save_txt_path,
-            f"食材步骤-{ingredient_name_en}",
-            [
-                "status=done",
-                f"target_base=({current_target_position['X']:.4f}, {current_target_position['Y']:.4f}, {current_target_position['Z']:.4f})",
-                "weight=0",
-            ],
-        )
+        weight = -1
         # try:
+        #     time.sleep(3)
         #     weight = float(phonectl.read_weight())
         #     print(f"{ingredient_name_en} 重量: {weight} g")
         # except Exception as e:
         #     print(f"读取 {ingredient_name_en} 重量失败: {e}")
         #     weight = 0.0
 
-        # weight_results.append({"name": ingredient_name_en, "weight": weight})
+        # weight_results[-1]["weight"] = weight
+        # print("Weight result updated:", weight_results[-1])
 
+        _append_steps_txt(
+            save_txt_path,
+            f"食材步骤-{ingredient_name_en}",
+            [
+                "status=done",
+                f"target_base=({current_target_position['X']:.4f}, {current_target_position['Y']:.4f}, {current_target_position['Z']:.4f})",
+                f"weight={weight}",
+            ],
+        )
         # try:
         #     phonectl.zero_weight()
         # except Exception as e:
         #     print(f"归零失败: {e}")
 
+    print("NAMES: ", [x.get("name") for x in weight_results], "WEIGHTS: ", [x.get("weight") for x in weight_results])
     _append_steps_txt(
         save_txt_path,
         "重量",
@@ -688,7 +693,8 @@ if __name__ == "__main__":
     print(f"[INFO] 流程记录已保存到: {save_txt_path}")
 
 
-    # controller.move_by_base("backward", duration=2000)
-    # time.sleep(2)
+    # controller.move_by_base("backward", duration=1000)
+    # time.sleep(1)
     # controller.mmk2.reset_stop()
     # phonectl.close_weight_popup()
+    # run_cook_process_three(phonectl)

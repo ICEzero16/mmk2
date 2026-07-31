@@ -6,12 +6,12 @@ from typing import Dict, List, Optional
 class DishIngredientSelector:
     def __init__(self) -> None:
         self.recipe_templates: Dict[str, Dict[str, List[str]]] = {
-            "GreenPepperPotato": {
-                "main": ["potatostrips"],
-                "pepper": ["greenpepper", "redpepper", "yellowpepper"],
-                "aromatic": ["garlic", "ginger"],
+            "PepperPotato": {
+                "main": ["potato"],
+                "pepper": ["yellowpepper", "greenpepper", "redpepper"],
+                "aromatic": ["scallion", "garlic", "ginger"], #!
             },
-            "RedPepperLotusRoot": {
+            "PepperLotus": {
                 "main": ["lotusroot"],
                 "pepper": ["redpepper", "yellowpepper", "greenpepper"],
                 "aromatic": ["garlic", "ginger"],
@@ -27,29 +27,64 @@ class DishIngredientSelector:
                 "aromatic": ["garlic", "ginger"],
             },
             "Salad": {
+                "broccoli": ["broccoli"],
                 "purplecabbage": ["purplecabbage"],
                 "cucumber": ["cucumber"],
                 "lettuce": ["lettuce"],
-                "greenpepper": ["greenpepper"],
+
             },
-            "Broccoli":{
+            "Broccoli" : {
                 "main": ["broccoli"],
                 "aromatic": ["garlic", "ginger"],
+            },
+            "MushroomGreens" : {
+                "main" : ["mushroom"],
+                "greens" : ["shanghaiqing", "lettuce"],
+                "aromatic": ["driedchili", "garlic", "ginger"],
+            },
+            "GarlicGreens": {
+                "greens": ["lettuce", "cabbage", "spinach"],
+                "aromatic": ["garlic", "ginger"],
+            },
+            "MushroomsYam": {
+                "mushroom" : ["muer"],
+                "yam" : ["yam"],
+                "pepper" : ["redpepper", "yellowpepper", "greenpepper"],
+                "aromatic" : ["garlic", "ginger"],
+            },
+            "CeleryTofu": {
+                "celery" : ["celery"],
+                "tofu" : ["tofu"],
+                "aromatic" : ["ginger"]
+            },
+            "CucumberHam": {
+                "cucumber" : ["cucumber"],
+                "ham" : ["hamsausage"],
+                "aromatic" : ["driedchili", "garlic"]
             }
         }
         self.required_roles: Dict[str, List[str]] = {
-            "GreenPepperPotato": ["main", "pepper"],
-            "RedPepperLotusRoot": ["main", "pepper"],
+            "PepperPotato": ["main", "pepper"],
+            "PepperLotus": ["main", "pepper"],
             "GreenGarlicCarrot": ["main", "aromatic"],
             "ThreeDelicacies": ["main", "pepper", "eggplant"],
-            "Salad": ["purplecabbage", "cucumber", "lettuce", "greenpepper"],
+            "Salad": ["broccoli", "purplecabbage", "cucumber", "lettuce"],
             "Broccoli": ["main"],
+            "MushroomGreens": ["main", "greens"],
+            "GarlicGreens": ["greens", "aromatic"],
+            "MushroomsYam" : ["mushroom", "yam", "pepper"],
+            "CeleryTofu": ["celery", "tofu"],
+            "CucumberHam":["cucumber", "ham"]
         }
         self.optional_roles: Dict[str, List[str]] = {
-            "GreenPepperPotato": ["aromatic"],
-            "RedPepperLotusRoot": ["aromatic"],
+            "PepperPotato": ["aromatic"],
+            "PepperLotus": ["aromatic"],
             "ThreeDelicacies": ["aromatic"],
             "Broccoli": ["aromatic"],
+            "MushroomGreens": ["aromatic"],
+            "MushroomsYam" : ["aromatic"],
+            "CeleryTofu": ["aromatic"],
+            "CucumberHam":["aromatic"]     
         }
 
     def select(self, observed: List[str], target_dish: str) -> List[str]:

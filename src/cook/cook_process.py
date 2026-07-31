@@ -217,6 +217,8 @@ def run_cook_process_three(phonectl):
     # 投料阶段
     # =========================
 
+    phonectl.close_lid()
+
     # 盐水 2g
     phonectl.open_feed_popup()
     phonectl.clear_keypad()
@@ -229,29 +231,29 @@ def run_cook_process_three(phonectl):
     phonectl.open_feed_popup()
     phonectl.clear_keypad()
     phonectl.select_material("油")
-    phonectl.input_by_keypad(25)
-    phonectl.confirm_feed()
-
-    # 生抽 3g
-    phonectl.open_feed_popup()
-    phonectl.clear_keypad()
-    phonectl.select_material("生抽")
     phonectl.input_by_keypad(10)
     phonectl.confirm_feed()
 
-    # 净水 5g
-    phonectl.open_feed_popup()
-    phonectl.clear_keypad()
-    phonectl.select_material("净水")
-    phonectl.input_by_keypad(30)
-    phonectl.confirm_feed()
+    # # 生抽 3g
+    # phonectl.open_feed_popup()
+    # phonectl.clear_keypad()
+    # phonectl.select_material("生抽")
+    # phonectl.input_by_keypad(5)
+    # phonectl.confirm_feed()
 
-    # =========================
-    # 大火翻炒 1 min
-    # =========================
+    # # 净水 5g
+    # phonectl.open_feed_popup()
+    # phonectl.clear_keypad()
+    # phonectl.select_material("净水")
+    # phonectl.input_by_keypad(30)
+    # phonectl.confirm_feed()
+
+    # # =========================
+    # # 大火翻炒 30 s
+    # # =========================
     phonectl.select_power_level(4)
     phonectl.select_stir_level(3)
-    time.sleep(60)
+    time.sleep(30)
 
     phonectl.select_stir_level(0)
     
@@ -263,19 +265,19 @@ def run_cook_process_three(phonectl):
     # phonectl.confirm_feed()
 
     # =========================
-    # 中火翻炒 120s
+    # 中火翻炒 60s
     # =========================
     phonectl.select_power_level(3)
     phonectl.select_stir_level(2)
     
-    time.sleep(120)
+    time.sleep(30)
 
     # =========================
     # 结束
     # =========================
     phonectl.select_stir_level(0)
     phonectl.select_power_level(0)
-    phonectl.open_lid()
+    # phonectl.open_lid()
     phonectl.back()
 
   
